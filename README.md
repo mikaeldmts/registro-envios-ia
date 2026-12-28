@@ -48,3 +48,4 @@ O navegador reduz o lado maior para até 1.600 px e gera JPEG com qualidade inic
 As filas rodam na aba aberta, sem trabalhador persistente nem limite global entre dispositivos. Fechar ou recarregar perde alterações ainda não confirmadas e fotos que não terminaram o upload. As fotos já salvas sobrevivem a falhas da IA e podem ser recuperadas por dia. A câmera do aparelho pode guardar cópias locais. Não há decodificador dedicado de códigos de barras.
 
 deploy: login, fotos persistentes, lote e recheck (28/12/2026).
+deploy: flash automático e lanterna no lote (28/12/2026).
