@@ -26,7 +26,7 @@ Execute `npm run dev` e abra [localhost:3000](http://localhost:3000). Para valid
 2. Fotografe a etiqueta, envie uma imagem ou escolha o preenchimento manual. O navegador reduz a imagem para JPEG de até 2.200 px no lado maior. A rota `/api/ler` envia a foto à API de chat da Groq e pede somente os quatro campos operacionais, com `null` em caso de dúvida.
 3. Toque na foto para ampliar. Confira o rastreio, a transportadora, a NF e especialmente o pedido manuscrito. Se a transportadora não for identificada, permanece a seleção inicial. Uma nova leitura completa códigos vazios. Apague um código para relê-lo. Se faltar a chave, ela for inválida, a foto estiver ilegível ou ocorrer timeout ou limite de requisições, continue manualmente.
 4. Confirme para gravar ou descarte para voltar. Colaborador, transportadora e rastreio são obrigatórios. Pedido e NF podem ficar vazios. Os códigos aceitam até 80 caracteres, com letras sem acento, números, ponto, barra, hífen e sublinhado. O rastreio é convertido para maiúsculas e duplicatas são recusadas. O colaborador permanece preenchido para o próximo envio.
-5. A primeira gravação executa `CREATE TABLE IF NOT EXISTS envios`. O banco gera os horários. A lista mostra os 20 envios mais recentes em ordem decrescente, no fuso do aparelho. Use o botão de atualizar para ver registros de outros operadores.
+5. A primeira leitura ou gravação válida de cada instância executa `CREATE TABLE IF NOT EXISTS envios`. O banco gera os horários. A lista mostra os 20 envios mais recentes em ordem decrescente, no fuso do aparelho. Use o botão de atualizar para ver registros de outros operadores.
 
 ## Publicar na Vercel
 

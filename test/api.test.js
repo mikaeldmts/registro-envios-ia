@@ -21,7 +21,6 @@ test('Postgres: primeira gravação, unicidade, ordem e privacidade', async t =>
     colaborador: 'Equipe', transportadora: 'J&T Express', codigo_rastreio,
     pedido: '001', foto: 'ignorar', cliente: 'ignorar'
   } }, resposta(), db)
-  assert.deepEqual((await listar()).body, [])
   assert.equal((await inserir(' ')).code, 400)
   assert.equal((await inserir('ab01')).code, 201)
   assert.equal((await inserir(' AB01 ')).code, 409)
@@ -62,4 +61,34 @@ test('Groq: contingência e seleção dos campos operacionais', async t => {
   assert.deepEqual((await chamar()).body, {
     pedido:'001', nf:null, transportadora:'Correios', codigo_rastreio:null
   })
+})
+
+test('GET cria a tabela no banco vazio e compartilha a inicialização', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const query = t.mock.method(db, 'query')
+  const listar = () => executar({ method: 'GET' }, resposta(), db)
+  for (const resultado of await Promise.all([listar(), listar()])) {
+    assert.deepEqual(resultado, { code: 200, body: [] })
+  }
+  assert.equal(query.mock.calls.filter(c => c.arguments[0].startsWith('CREATE TABLE')).length, 1)
+  assert.deepEqual((await db.query('SELECT * FROM envios')).rows, [])
+})
+
+test('falha na criação gera log privado, retorna 503 e permite nova tentativa', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  let tentativas = 0
+  const db = { async query(sql) {
+    if (sql.startsWith('CREATE TABLE') && ++tentativas === 1) {
+      throw Object.assign(new Error('permission denied for schema public'), { code: '42501' })
+    }
+    return { rows: [] }
+  } }
+  const listar = () => executar({ method: 'GET' }, resposta(), db)
+  assert.deepEqual(await listar(), {
+    code: 503, body: { erro: 'Falha ao acessar o banco. Tente novamente.' }
+  })
+  assert.deepEqual(log.mock.calls[0].arguments, ['[envios]', 'GET', '42501', 'permission denied for schema public'])
+  assert.equal((await listar()).code, 200)
+  assert.equal(tentativas, 2)
 })

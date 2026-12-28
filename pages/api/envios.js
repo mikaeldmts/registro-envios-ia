@@ -1,21 +1,51 @@
 import pg from 'pg'
+import { configurarPool } from '../../lib/banco.js'
 import { identificador, transportadoras } from '../../lib/campos.js'
 
 let pool
-export default function envios(req, res) {
-  if (!process.env.DATABASE_URL)
-    return res.status(503).json({ erro: 'Banco não configurado. Defina DATABASE_URL.' })
-  pool ??= new pg.Pool({
-    connectionString: process.env.DATABASE_URL, max: 3,
-    connectionTimeoutMillis: 6000, statement_timeout: 8000
+const tabelas = new WeakMap()
+
+function prepararTabela(db) {
+  if (tabelas.has(db)) return tabelas.get(db)
+  const pronta = db.query(`CREATE TABLE IF NOT EXISTS envios (
+    id BIGSERIAL PRIMARY KEY,
+    data_hora TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    codigo_rastreio TEXT NOT NULL UNIQUE,
+    transportadora TEXT NOT NULL,
+    colaborador TEXT NOT NULL,
+    pedido TEXT,
+    nf TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`).catch(erro => {
+    tabelas.delete(db)
+    throw erro
   })
-  return executar(req, res, pool)
+  tabelas.set(db, pronta)
+  return pronta
+}
+
+function registrarErro(operacao, erro) {
+  const mensagem = erro.message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[URL omitida]')
+  console.error('[envios]', operacao, erro.code, mensagem)
+}
+
+export default function envios(req, res) {
+  return executar(req, res)
 }
 
 export async function executar(req, res, db) {
   res.setHeader('Cache-Control', 'no-store')
   try {
+    if (!db) {
+      if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL ausente')
+      if (!pool) {
+        pool = new pg.Pool(configurarPool(process.env.DATABASE_URL))
+        pool.on('error', erro => registrarErro('pool', erro))
+      }
+      db = pool
+    }
     if (req.method === 'GET') {
+      await prepararTabela(db)
       const { rows } = await db.query(`SELECT id, data_hora, codigo_rastreio, transportadora,
         colaborador, pedido, nf FROM envios ORDER BY data_hora DESC, id DESC LIMIT 20`)
       return res.json(rows)
@@ -28,23 +58,14 @@ export async function executar(req, res, db) {
         (pedido && !identificador(pedido)) || (nf && !identificador(nf))) {
       return res.status(400).json({ erro: 'Confira colaborador e transportadora. Use letras, números, ponto, hífen, barra ou sublinhado nos códigos, sem espaços.' })
     }
-    await db.query(`CREATE TABLE IF NOT EXISTS envios (
-      id BIGSERIAL PRIMARY KEY,
-      data_hora TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      codigo_rastreio TEXT NOT NULL UNIQUE,
-      transportadora TEXT NOT NULL,
-      colaborador TEXT NOT NULL,
-      pedido TEXT,
-      nf TEXT,
-      criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`)
+    await prepararTabela(db)
     await db.query(`INSERT INTO envios (codigo_rastreio, transportadora, colaborador, pedido, nf)
       VALUES ($1,$2,$3,$4,$5)`, [rastreio, transportadora, colaborador.trim(),
         identificador(pedido), identificador(nf)])
     return res.status(201).json({ ok: true })
   } catch (e) {
-    if (req.method === 'GET' && e.code === '42P01') return res.json([])
     if (e.code === '23505') return res.status(409).json({ erro: 'Este código de rastreio já foi registrado. Confira o código.' })
+    registrarErro(req.method, e)
     return res.status(503).json({ erro: 'Falha ao acessar o banco. Tente novamente.' })
   }
 }
