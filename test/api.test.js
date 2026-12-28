@@ -92,3 +92,13 @@ test('falha na criação gera log privado, retorna 503 e permite nova tentativa'
   assert.equal((await listar()).code, 200)
   assert.equal(tentativas, 2)
 })
+
+test('log mostra erros de conexão agrupados mesmo sem mensagem externa', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  const db = { async query() {
+    throw new AggregateError([new Error('connect ECONNREFUSED 127.0.0.1:5432')])
+  } }
+  const resultado = await executar({ method: 'GET' }, resposta(), db)
+  assert.equal(resultado.code, 503)
+  assert.match(log.mock.calls[0].arguments.at(-1), /connect ECONNREFUSED/)
+})

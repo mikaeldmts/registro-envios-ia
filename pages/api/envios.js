@@ -25,7 +25,8 @@ function prepararTabela(db) {
 }
 
 function registrarErro(operacao, erro) {
-  const mensagem = erro.message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[URL omitida]')
+  const detalhe = erro.message || erro.errors?.map(e => e.message).join(', ') || erro.name
+  const mensagem = detalhe.replace(/postgres(?:ql)?:\/\/\S+/gi, '[URL omitida]')
   console.error('[envios]', operacao, erro.code, mensagem)
 }
 
