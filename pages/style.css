@@ -1,0 +1,39 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f4f7f9; color:#182e40; font:16px/1.45 system-ui,sans-serif }
+main { max-width:680px; margin:auto; padding:26px 14px }
+h1,h2,button,header { display:flex; align-items:center; gap:9px }
+h1 { font-size:24px; letter-spacing:-.8px; margin:0 0 22px }
+h1 svg,h2 svg,.ok { color:#007465 }
+h2 { margin:0; font-size:19px }
+section { background:white; padding:20px; margin-bottom:18px; border:1px solid #dde5ea; border-radius:16px }
+fieldset,.inicio,.par { display:grid; gap:15px; padding:0; border:0; min-width:0; margin:16px 0 0 }
+.inicio,.par { margin:0 }
+label { font-weight:600; font-size:14px; min-width:0 }
+input,select,button { background:white; border:1px solid #cbd6de; border-radius:9px; color:inherit; font:inherit; font-size:16px; min-height:48px; padding:10px }
+input,select { width:100%; margin-top:6px; font-weight:400 }
+button { justify-content:center; cursor:pointer; font-weight:600 }
+button:hover { filter:brightness(.94) }
+button:disabled { opacity:.6 }
+.principal { background:#007465; color:white; border:none; flex:2 }
+.grande { min-height:68px; font-size:18px }
+.inicio button:last-child,header button { color:#007465; border:0; font-size:14px }
+p,small,time,summary { font-size:14px; color:#526779 }
+p { margin:0 }
+section > p { padding:20px 0; text-align:center }
+[role=alert] { color:#983422; background:#fff2ee; padding:12px; border-radius:8px }
+.pedido { color:#8a5000 }
+.pedido input { border-color:#ce8b26; background:#fff9e8 }
+.acoes { display:flex; gap:10px; flex-wrap:wrap }
+.acoes button { flex:auto }
+header { justify-content:space-between; flex-wrap:wrap }
+article { border-top:1px solid #e3eaee; margin-top:12px; padding-top:16px; overflow-wrap:anywhere }
+article div { margin:4px 0; font-size:15px }
+summary { cursor:zoom-in; list-style:none; text-align:center }
+img { width:100%; max-height:240px; object-fit:contain; background:#f4f7f9 }
+details[open] img { max-height:none }
+details[open] summary { cursor:zoom-out }
+@media(min-width:540px) {
+  .par { grid-template-columns:1fr 1fr }
+  main { padding-top:48px }
+  section { padding:26px }
+}
