@@ -16,7 +16,7 @@ button:hover { filter:brightness(.94) }
 button:disabled { opacity:.6 }
 .principal { background:#007465; color:white; border:none; flex:2 }
 .grande { min-height:68px; font-size:18px }
-.inicio button:last-child,header button { color:#007465; border:0; font-size:14px }
+header button { color:#007465; border:0; font-size:14px }
 p,small,time,summary { font-size:14px; color:#526779 }
 p { margin:0 }
 section > p { padding:20px 0; text-align:center }
@@ -37,3 +37,24 @@ details[open] summary { cursor:zoom-out }
   main { padding-top:48px }
   section { padding:26px }
 }
+.login { max-width:450px; padding-top:12vh }
+.barra { margin:-10px 0 20px; overflow-wrap:anywhere }
+.barra button { background:transparent }
+nav button { justify-content:start; gap:16px; padding:22px 16px; border-radius:15px; border-color:#dde5ea; text-align:left; font-size:18px }
+nav button:first-child { background:#007465; color:white }
+nav button:first-child small { color:#e6f9f5 }
+nav svg { flex-shrink:0 }
+nav svg:last-child { margin-left:auto }
+small { display:block; font-weight:400; margin-top:4px }
+video { width:100%; max-height:46vh; background:#152733; border-radius:12px; object-fit:contain }
+.mini { width:64px; height:64px; border-radius:8px; object-fit:cover }
+.foto,.linha { display:block; width:100%; font-size:14px; margin:10px 0 }
+.linha { text-align:left; overflow-wrap:anywhere; padding:14px }
+.linha strong { font-size:18px }
+dialog { background:#101b26; width:100vw; height:100dvh; max-width:none; max-height:none; border:none; padding:0 }
+dialog button:first-child { position:fixed; top:14px; right:14px; z-index:1 }
+dialog button:last-child { padding:0; background:transparent; width:100%; border:0; min-height:100%; cursor:zoom-in }
+dialog button.zoom { width:220%; cursor:zoom-out }
+dialog img { max-height:none; background:transparent }
+input[type=date] { min-width:0; appearance:none }
+.inicio { grid-template-columns:minmax(0,1fr) }

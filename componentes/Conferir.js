@@ -1,0 +1,218 @@
+import { useRef, useState } from 'react'
+import { Camera, Upload, Check, PenLine, X } from 'lucide-react'
+import { api, arquivo } from '../lib/cliente'
+import { transportadoras } from '../lib/campos'
+
+export function Seletor({ receber, desativado }) {
+  const camera = useRef(),
+    upload = useRef()
+  function escolher(e) {
+    const file = e.target.files[0]
+    e.target.value = ''
+    if (file) receber(file)
+  }
+  return (
+    <div className="acoes">
+      <input hidden type="file" accept="image/*" capture="environment" ref={camera} onChange={escolher} />
+      <input hidden type="file" accept="image/*" ref={upload} onChange={escolher} />
+      <button
+        disabled={desativado}
+        type="button"
+        className="principal"
+        onClick={() => camera.current.click()}
+      >
+        <Camera />
+        Fotografar
+      </button>
+      <button disabled={desativado} type="button" onClick={() => upload.current.click()}>
+        <Upload size={18} />
+        Enviar foto
+      </button>
+    </div>
+  )
+}
+
+export function Foto({ src }) {
+  const modal = useRef()
+  const [zoom, ampliar] = useState(false)
+  return (
+    <>
+      <button type="button" className="foto" onClick={() => modal.current.showModal()}>
+        <img src={src} alt="Etiqueta" />
+        Toque para ampliar
+      </button>
+      <dialog ref={modal}>
+        <button type="button" onClick={() => modal.current.close()}>
+          <X />
+          Fechar
+        </button>
+        <button
+          type="button"
+          className={zoom ? 'zoom' : ''}
+          aria-label="Alternar ampliação"
+          onClick={() => ampliar(!zoom)}
+        >
+          <img src={src} alt="Etiqueta ampliada" />
+        </button>
+      </dialog>
+    </>
+  )
+}
+
+export default function Conferir({ item, bloquear, voltar }) {
+  const [dados, definir] = useState(item?.envio_id ? item : item?.campos || {})
+  const [id, vincular] = useState(item?.foto_id)
+  const [rascunho, guardar] = useState(null)
+  const [revisao, revisar] = useState(!!item)
+  const [erro, avisar] = useState(item?.motivo || '')
+  const [ocupado, aguardar] = useState('')
+  const [sucesso, confirmar] = useState('')
+  function esperar(msg) {
+    aguardar(msg)
+    bloquear(!!msg)
+  }
+  function campo(k) {
+    return { value: dados[k] || '', onChange: (e) => definir({ ...dados, [k]: e.target.value }) }
+  }
+  async function enviar(file) {
+    let pendente = !!rascunho
+    avisar('')
+    confirmar('')
+    esperar('Salvando foto…')
+    try {
+      const nova = file ? { id: crypto.randomUUID(), foto: await arquivo(file) } : rascunho
+      guardar(nova)
+      pendente = true
+      await api('fotos', nova)
+      pendente = false
+      vincular(nova.id)
+      guardar(null)
+      revisar(true)
+      esperar('Foto salva. Lendo etiqueta…')
+      const r = await api('ler', { id: nova.id })
+      if (r.ignorada) throw Error('Foto já processada. Confira nos registros do dia.')
+      definir((prev) => Object.fromEntries(Object.entries(r.campos || {}).map(([k, v]) => [k, prev[k] || v])))
+      if (Object.values(r.campos || {}).includes(null)) avisar(r.motivo)
+    } catch (e) {
+      avisar(e.message)
+    } finally {
+      aguardar('')
+      bloquear(pendente)
+    }
+  }
+  function limpar() {
+    definir({})
+    vincular(null)
+    avisar('')
+    revisar(false)
+  }
+  async function salvar(e) {
+    e.preventDefault()
+    esperar('Gravando…')
+    avisar('')
+    try {
+      const { codigo_rastreio, pedido, nf, transportadora } = dados
+      await api('envios', { id, codigo_rastreio, pedido, nf, transportadora })
+      limpar()
+      confirmar('Envio registrado. Um rastreio repetido usa o envio existente.')
+      voltar?.()
+    } catch (e) {
+      avisar(e.message)
+    } finally {
+      esperar('')
+    }
+  }
+  return (
+    <section>
+      <h2>{revisao ? 'Confira a etiqueta' : 'Processar um'}</h2>
+      <form onSubmit={salvar}>
+        <fieldset disabled={!!ocupado}>
+          {sucesso && (
+            <p className="ok" role="status">
+              {sucesso}
+            </p>
+          )}
+          {erro && (
+            <p role="alert">
+              {erro}{' '}
+              {erro.includes('Sessão expirada') && (
+                <a href="/login" target="_blank" rel="noopener">
+                  Entrar
+                </a>
+              )}
+            </p>
+          )}
+          {ocupado && <p role="status">{ocupado}</p>}
+          {rascunho && (
+            <>
+              <Foto src={rascunho.foto} />
+              <button type="button" onClick={() => enviar()}>
+                Tentar salvar foto novamente
+              </button>
+            </>
+          )}
+          {!rascunho && id && <Foto src={'/api/fotos?id=' + id} />}
+          {!item && !rascunho && (
+            <>
+              <p>
+                {id
+                  ? 'Outra foto completa apenas os campos vazios. A anterior continua no dia.'
+                  : 'Enquadre a etiqueta inteira. A foto será salva e enviada à Groq.'}
+              </p>
+              <Seletor receber={enviar} />
+              {!revisao && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    revisar(true)
+                    confirmar('')
+                  }}
+                >
+                  <PenLine />
+                  Preencher manualmente
+                </button>
+              )}
+            </>
+          )}
+          {revisao && (
+            <>
+              <div className="par">
+                <label className="pedido">
+                  Pedido · confira a escrita
+                  <input maxLength={80} readOnly={!!(item?.envio_id && item.pedido)} {...campo('pedido')} />
+                </label>
+                <label>
+                  Nota fiscal (NF)
+                  <input maxLength={80} readOnly={!!(item?.envio_id && item.nf)} {...campo('nf')} />
+                </label>
+              </div>
+              <label>
+                Código de rastreio
+                <input required readOnly={!!item?.envio_id} maxLength={80} {...campo('codigo_rastreio')} />
+              </label>
+              <label>
+                Transportadora
+                <select required disabled={!!item?.envio_id} {...campo('transportadora')}>
+                  <option value="">Selecione</option>
+                  {transportadoras.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              <p>Pedido e NF são opcionais na confirmação manual. Não informe dados pessoais.</p>
+              <div className="acoes">
+                <button type="button" onClick={voltar || limpar}>
+                  {item ? 'Voltar' : 'Cancelar'}
+                </button>
+                <button className="principal" disabled={!!rascunho}>
+                  <Check />
+                  Confirmar
+                </button>
+              </div>
+            </>
+          )}
+        </fieldset>
+      </form>
+    </section>
+  )
+}

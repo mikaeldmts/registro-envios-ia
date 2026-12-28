@@ -1,42 +1,47 @@
 # Registro de envios
 
-Protótipo mobile-first para conferir etiquetas de expedição. Usa Next.js, rotas de API em Node.js, Groq e PostgreSQL no Neon.
+Aplicativo mobile-first em Next.js com APIs Node.js, Neon PostgreSQL e visão da Groq. Use Node.js 24 e npm.
 
-## Rodar localmente
-
-Use Node.js 24 e npm. Na raiz do projeto, execute
+## Configuração
 
 ```sh
 npm ci
 cp .env.example .env.local
+openssl rand -hex 32
 ```
 
-Substitua os exemplos em `.env.local`. Reinicie o servidor depois de alterar as variáveis.
+Preencha `.env.local` com valores próprios. Use a saída aleatória do último comando para o segredo da sessão. Os exemplos são fictícios e públicos. Nunca os reutilize em produção. Reinicie o servidor depois de alterar as variáveis.
 
-| Variável | Uso no servidor |
+| Variável no servidor | Finalidade |
 | --- | --- |
-| `DATABASE_URL` | URL PostgreSQL do Neon com SSL. Prefira a conexão pooled e um usuário com permissão para criar a tabela, consultar e inserir. Sem ela, a lista e a gravação ficam indisponíveis. |
-| `GROQ_API_KEY` | Chave da Groq com acesso ao modelo de visão `qwen/qwen3.8-27b`. Deixe em branco para trabalhar manualmente. |
+| `DATABASE_URL` | URL PostgreSQL do Neon. Prefira o endpoint pooled com TLS verificado. |
+| `GROQ_API_KEY` | Acesso a `qwen/qwen3.8-27b` no endpoint OpenAI da Groq. Sem chave, a foto fica salva e a conferência manual continua disponível. |
+| `LOGIN_ADMIN` | Login reservado ao administrador, diferente dos logins da equipe. |
+| `SENHA_ADMIN` | Senha forte e exclusiva do administrador. Sem um dos dois valores, a tela avisa que o admin está indisponível. Contas comuns existentes continuam funcionando. |
+| `SESSION_SECRET` | Segredo aleatório com pelo menos 32 caracteres. Obrigatório para entrar. Trocar o segredo invalida as sessões existentes. |
 
-Execute `npm run dev` e abra [localhost:3000](http://localhost:3000). Para validar, rode `npm test` e `npm run build`. Use `npm start` após o build para servir a versão de produção. Os testes usam PostgreSQL em memória (PGlite) e simulam a Groq, sem consumir créditos nem alterar o Neon.
+Rode `npm run dev` e abra [localhost:3000](http://localhost:3000). Use HTTPS no celular, inclusive para acessar a câmera. Para validar, rode `npm test` e `npm run build`. Use `npm start` após o build. Os testes usam PostgreSQL em memória (PGlite) e simulam a Groq.
 
-## Fluxo
+Na Vercel, use o preset Next.js, a branch `main` e as cinco variáveis em Production, sem prefixo público. Faça novo deploy após configurá-las. A primeira conexão inicializa tabelas e índices automaticamente, preservando `envios`. O usuário do banco precisa de permissão para criar tabelas e índices, usar sequências, consultar, inserir, atualizar e excluir sessões. Valide com etiquetas fictícias antes de usar dados pessoais.
 
-1. Informe o colaborador e selecione a transportadora. O padrão é J&T Express.
-2. Fotografe a etiqueta, envie uma imagem ou escolha o preenchimento manual. O navegador reduz a imagem para JPEG de até 2.200 px no lado maior. A rota `/api/ler` envia a foto à API de chat da Groq e pede somente os quatro campos operacionais, com `null` em caso de dúvida.
-3. Toque na foto para ampliar. Confira o rastreio, a transportadora, a NF e especialmente o pedido manuscrito. Se a transportadora não for identificada, permanece a seleção inicial. Uma nova leitura completa códigos vazios. Apague um código para relê-lo. Se faltar a chave, ela for inválida, a foto estiver ilegível ou ocorrer timeout ou limite de requisições, continue manualmente.
-4. Confirme para gravar ou descarte para voltar. Colaborador, transportadora e rastreio são obrigatórios. Pedido e NF podem ficar vazios. Os códigos aceitam até 80 caracteres, com letras sem acento, números, ponto, barra, hífen e sublinhado. O rastreio é convertido para maiúsculas e duplicatas são recusadas. O colaborador permanece preenchido para o próximo envio.
-5. A primeira leitura ou gravação válida de cada instância executa `CREATE TABLE IF NOT EXISTS envios`. O banco gera os horários. A lista mostra os 20 envios mais recentes em ordem decrescente, no fuso do aparelho. Use o botão de atualizar para ver registros de outros operadores.
+## Acesso
 
-## Publicar na Vercel
+O primeiro login do administrador cria sua linha em `usuarios`. A credencial de admin é verificada pelas variáveis a cada login. Somente o administrador usa **Contas** para criar, desativar ou reativar usuários comuns. Logins são normalizados para minúsculas. As senhas iniciais têm entre 8 e 512 caracteres. O banco guarda hashes scrypt com sal aleatório. Não existe cadastro público.
 
+A sessão usa token aleatório de 256 bits, com HMAC no banco, validade de 12 horas e cookie HttpOnly, SameSite=Lax e Secure em produção. Sair ou desativar a conta revoga o acesso. Ao mudar a senha de admin, troque também `SESSION_SECRET` se precisar encerrar as sessões atuais.
 
-Importe o repositório com a branch de produção `main` e o preset Next.js. Configure as duas variáveis no ambiente de produção, sem prefixo público, e faça o deploy. Não é necessária migração manual. Restrinja o acesso à equipe antes de usar dados reais. Valide o acesso ao modelo com uma etiqueta fictícia, confirme o registro no Neon e repita o rastreio para verificar a recusa.
+## Operação
+
+- **Processar um** salva a foto, faz a leitura e aguarda confirmação. Confira especialmente o pedido manuscrito. Outra leitura preenche campos vazios e deixa a foto anterior no histórico. Cancelar a conferência mantém a foto salva. Também é possível preencher sem foto. Rastreio e transportadora são obrigatórios, pedido e NF são opcionais na confirmação manual. Códigos aceitam até 80 caracteres, letras sem acento, números, ponto, barra, hífen e sublinhado.
+- **Processar em lote** mantém a câmera aberta quando disponível. Se o navegador bloquear a câmera, use o seletor. O contador distingue capturas de fotos salvas. Encerre o lote para acompanhar o resumo. Aguarde os uploads e reenvie os que falharem antes de sair. Cada captura tem identificador próprio para repetir o envio com segurança.
+- **Registros do dia** usa o dia de chegada da foto ao banco em America/Fortaleza. Envios sem foto usam a data de registro. Toque para consultar, ampliar ou resolver pendências. A equipe vê os registros de todos os operadores. O autor da foto é preservado. O colaborador é quem confirma manualmente ou quem capturou no processamento automático.
+- **Reanalisar fotos do dia** tenta apenas fotos sem registro ou com registro incompleto. Isso inclui fotos aguardando conferência individual. O modo automático exige os quatro campos para criar um envio. Campos incertos ficam nulos. Um rastreio já cadastrado vincula a foto ao envio correspondente e preserva os valores preenchidos. Sem foto, repetir rastreio retorna conflito. O relatório conta fotos, inclusive as vinculadas a envios existentes.
+- O navegador mantém filas separadas de upload e leitura, uma leitura por vez por fila. Um HTTP 429 interrompe novas leituras daquela fila, mantendo os uploads. Aguarde a renovação da cota antes de reanalisar. A Groq tem timeout de 20 segundos. Uma leitura interrompida no servidor pode ser retomada após dois minutos. Atualize a lista para ver mudanças de outros operadores.
 
 ## Privacidade e limites
 
-- A aplicação processa a foto em memória, sem gravá-la em disco, banco ou logs. A prévia fica no navegador até confirmar, descartar, substituir a foto ou sair da página. A câmera do aparelho pode manter uma cópia conforme o sistema.
-- A imagem inteira pode conter dados pessoais e é transmitida à Groq na leitura automática. Confira as políticas de retenção do provedor e cubra dados pessoais antes de fotografar. O prompt proíbe extrair dados de clientes. A aplicação só aceita os campos operacionais e o colaborador, mas não consegue garantir que um código digitado ou lido por engano não seja um dado pessoal.
-- A leitura visual pode errar, especialmente com manuscritos, letras pequenas e códigos de barras. Não há decodificador de barras dedicado. A câmera e os formatos de imagem suportados dependem do navegador. Use HTTPS no celular.
-- O tempo de espera pela Groq é de 20 segundos. A disponibilidade do modelo e os limites dependem da conta. Recarregar a página perde o rascunho. Se a conexão cair ao confirmar, atualize a lista antes de tentar de novo.
-- Não há login, controle de acesso por operador, limite local de requisições ou edição após confirmar. Uma URL aberta permite consultar e incluir envios e consumir a cota da Groq.
+As fotos contêm dados pessoais. A rota `/api/fotos` exige sessão, responde com `private, no-store` e não oferece URL pública. A leitura envia a imagem inteira à Groq. O prompt pede apenas os quatro campos operacionais, mas a IA pode errar. Cubra dados desnecessários, confira as políticas do provedor e defina uma política de retenção e descarte para fotos, registros e backups. Não há exclusão automática de fotos. Restrinja contas à equipe autorizada e considere limitar tentativas de login na infraestrutura.
+
+O navegador reduz o lado maior para até 1.600 px e gera JPEG com qualidade inicial 0,8. Cada imagem ocupa espaço em `bytea` no Postgres, além de índices, WAL e backups. Por exemplo, 10 mil fotos de 300 KB somam cerca de 3 GB apenas de imagens. Monitore o plano Neon e considere object storage privado com acesso autenticado se o volume crescer.
+
+As filas rodam na aba aberta, sem trabalhador persistente nem limite global entre dispositivos. Fechar ou recarregar perde alterações ainda não confirmadas e fotos que não terminaram o upload. As fotos já salvas sobrevivem a falhas da IA e podem ser recuperadas por dia. A câmera do aparelho pode guardar cópias locais. Não há decodificador dedicado de códigos de barras.
