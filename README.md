@@ -30,6 +30,7 @@ Execute `npm run dev` e abra [localhost:3000](http://localhost:3000). Para valid
 
 ## Publicar na Vercel
 
+
 Importe o repositório com a branch de produção `main` e o preset Next.js. Configure as duas variáveis no ambiente de produção, sem prefixo público, e faça o deploy. Não é necessária migração manual. Restrinja o acesso à equipe antes de usar dados reais. Valide o acesso ao modelo com uma etiqueta fictícia, confirme o registro no Neon e repita o rastreio para verificar a recusa.
 
 ## Privacidade e limites
