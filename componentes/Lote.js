@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera } from 'lucide-react'
+import { Camera, Zap, ZapOff } from 'lucide-react'
 import { arquivo, fila, reduzir } from '../lib/cliente'
+import { flashAutomatico, iluminar, suportaLanterna } from '../lib/flash'
 import { Seletor } from './Conferir'
 
 export default function Lote({ bloquear, registros }) {
   const video = useRef()
+  const [trilha, definirTrilha] = useState(null)
+  const [flash, definirFlash] = useState('Desligado')
+  const [ajustando, ajustar] = useState(false)
   const [filaLote] = useState(() => fila())
   const [itens, listar] = useState([])
   const [fim, encerrar] = useState(false)
@@ -29,7 +33,12 @@ export default function Lote({ bloquear, registros }) {
     if (fim || fallback) return
     let camera,
       fechada = false
-    const parar = () => camera?.getTracks().forEach((track) => track.stop())
+    const parar = () => {
+      camera?.getTracks().forEach((track) => {
+        if (suportaLanterna(track)) void iluminar(track, false)
+        track.stop()
+      })
+    }
     async function abrir() {
       try {
         camera = await navigator.mediaDevices.getUserMedia({
@@ -38,6 +47,8 @@ export default function Lote({ bloquear, registros }) {
         if (fechada) return parar()
         video.current.srcObject = camera
         await video.current.play()
+        const track = camera.getVideoTracks?.()[0]
+        if (!fechada && suportaLanterna(track)) definirTrilha(track)
       } catch {
         if (!fechada) alternar(true)
       }
@@ -48,6 +59,19 @@ export default function Lote({ bloquear, registros }) {
       parar()
     }
   }, [fim, fallback])
+
+  async function alternarFlash() {
+    if (flash === 'Desligado') {
+      definirFlash('Automático')
+      return
+    }
+    ajustar(true)
+    const ligar = flash === 'Automático'
+    const aplicado = await iluminar(trilha, ligar)
+    if (ligar && !aplicado) await iluminar(trilha, false)
+    definirFlash(ligar && aplicado ? 'Lanterna' : 'Desligado')
+    ajustar(false)
+  }
 
   function enviar({ id, foto }) {
     filaLote.enviar(id, foto, (patch) =>
@@ -69,7 +93,10 @@ export default function Lote({ bloquear, registros }) {
     avisar('')
     try {
       aguardar(true)
-      const foto = file ? await arquivo(file) : reduzir(video.current)
+      let foto
+      if (file) foto = await arquivo(file)
+      else if (flash === 'Automático') foto = await flashAutomatico(trilha, video.current, reduzir)
+      else foto = reduzir(video.current)
       const item = { id: crypto.randomUUID(), foto }
       mostrar(foto)
       listar((lista) => [item, ...lista])
@@ -91,11 +118,17 @@ export default function Lote({ bloquear, registros }) {
           {!fallback ? (
             <>
               <video muted autoPlay playsInline ref={video} />
-              <button className="principal grande" onClick={() => capturar()}>
+              {trilha && (
+                <button disabled={abrindo || ajustando} onClick={alternarFlash}>
+                  {flash === 'Desligado' ? <ZapOff /> : <Zap />}
+                  Flash: {flash}
+                </button>
+              )}
+              <button className="principal grande" disabled={abrindo || ajustando} onClick={() => capturar()}>
                 <Camera />
                 Capturar
               </button>
-              <button onClick={() => alternar(true)}>Usar seletor de fotos</button>
+              <button disabled={abrindo} onClick={() => alternar(true)}>Usar seletor de fotos</button>
             </>
           ) : (
             <>
