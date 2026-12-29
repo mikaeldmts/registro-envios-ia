@@ -1,3 +1,4 @@
+import excluir from '../pages/api/excluir.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PGlite } from '@electric-sql/pglite'
@@ -380,4 +381,93 @@ test('migração aditiva mantém foto e envio anteriores mesmo após nova inicia
       conta: null
     }
   ])
+})
+
+test('admin confirma exclusão de linhas dos dois perfis e preserva fotos de rastreio compartilhado', async (t) => {
+  const { api, admin } = await iniciar(t)
+  assert.equal((await api(excluir, admin)).body.pode_excluir, true)
+  const [a, b, c] = Array.from({ length: 3 }, () => crypto.randomUUID())
+  const { dia } = (await api(fotos, admin, { id: a, foto })).body
+  await api(fotos, admin, { id: b, foto })
+  await api(fotos, admin, { id: c, foto, perfil: 'divine' })
+  for (const id of [a, b]) assert.equal((await api(envios, admin, { ...dados, id })).code, 201)
+  const manual = await api(envios, admin, { ...dados, codigo_rastreio: 'MANUAL', perfil: 'divine' })
+  const lista = async () => (await api(envios, admin, null, { dia })).body
+  const envio = (await lista()).find((i) => i.foto_id === a).envio_id
+  assert.equal((await api(excluir, admin, { envios: [String(envio)], confirmar: 1 })).code, 409)
+  assert.equal((await api(excluir, admin, { fotos: [a] })).code, 400)
+  assert.equal((await api(excluir, admin, { fotos: [a, c], confirmar: 1 })).code, 400)
+  assert.equal((await lista()).length, 4)
+  assert.equal((await api(excluir, admin, { fotos: [a], confirmar: 1 })).body.excluidos, 1)
+  assert.equal((await api(fotos, admin, null, { id: a })).code, 404)
+  assert.equal((await api(fotos, admin, null, { id: b })).code, 200)
+  assert.equal((await lista()).find((i) => i.foto_id === b).envio_id, envio)
+  const resultado = await api(excluir, admin, {
+    fotos: [b, c],
+    envios: [String(manual.body.id)],
+    confirmar: 3
+  })
+  assert.equal(resultado.body.excluidos, 3)
+  assert.deepEqual(await lista(), [])
+  assert.deepEqual((await api(envios, admin)).body, [])
+  for (const id of [b, c]) assert.equal((await api(fotos, admin, null, { id })).code, 404)
+})
+
+test('exclusão desativada por padrão, concedida e revogada pelo admin com sessão ativa', async (t) => {
+  const { api, admin } = await iniciar(t)
+  await api(usuarios, admin, usuario)
+  const conta = (await api(usuarios, admin)).body.find((u) => u.login === usuario.login)
+  assert.equal(conta.pode_excluir, false)
+  const token = (await api(login, null, usuario)).token
+  const id = crypto.randomUUID()
+  await api(fotos, token, { id, foto })
+  const apagar = () => api(excluir, token, { fotos: [id], confirmar: 1, pode_excluir: true })
+  assert.equal((await apagar()).code, 403)
+  assert.equal((await api(usuarios, token, { id: conta.id, pode_excluir: true })).code, 403)
+  for (const permitir of [true, false]) {
+    assert.equal((await api(usuarios, admin, { id: conta.id, pode_excluir: permitir })).code, 200)
+    assert.equal((await api(excluir, token)).body.pode_excluir, permitir)
+  }
+  assert.equal((await apagar()).code, 403)
+  assert.equal((await api(fotos, token, null, { id })).code, 200)
+})
+
+test('permissão na criação só permite excluir o próprio perfil e impede exclusão parcial', async (t) => {
+  const { api, admin } = await iniciar(t)
+  await api(usuarios, admin, { ...usuario, pode_excluir: true })
+  const token = (await api(login, null, usuario)).token
+  const a = crypto.randomUUID(),
+    b = crypto.randomUUID()
+  await api(fotos, admin, { id: a, foto, perfil: 'nb' })
+  await api(fotos, admin, { id: b, foto, perfil: 'divine' })
+  await api(envios, admin, { id: a, ...dados })
+  const manual = (await api(envios, admin, { ...dados, perfil: 'divine', codigo_rastreio: 'OUTRO' })).body
+  assert.equal((await api(excluir, token, { envios: [String(manual.id)], confirmar: 1 })).code, 409)
+  assert.equal((await api(excluir, token, { fotos: [a, b], confirmar: 2, perfil: 'divine' })).code, 409)
+  assert.equal((await api(fotos, admin, null, { id: a })).code, 200)
+  assert.equal((await api(excluir, token, { fotos: [a], confirmar: 1 })).code, 200)
+  assert.equal((await api(fotos, admin, null, { id: a })).code, 404)
+  assert.equal((await api(fotos, admin, null, { id: b })).code, 200)
+  assert.equal((await api(envios, admin)).body.length, 1)
+})
+
+test('resposta da IA em andamento não recria a foto ou o envio excluído', async (t) => {
+  const { api, admin } = await iniciar(t)
+  const id = crypto.randomUUID()
+  const { dia } = (await api(fotos, admin, { id, foto })).body
+  const inicio = Promise.withResolvers()
+  const fim = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async () => {
+    inicio.resolve()
+    await fim.promise
+    return Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
+  })
+  const leitura = api(ler, admin, { id, automatico: true })
+  await inicio.promise
+  const resposta = await api(excluir, admin, { fotos: [id], confirmar: 1 })
+  fim.resolve()
+  assert.equal(resposta.code, 200)
+  assert.equal((await leitura).body.ignorada, true)
+  assert.deepEqual((await api(envios, admin, null, { dia })).body, [])
+  assert.deepEqual((await api(envios, admin)).body, [])
 })

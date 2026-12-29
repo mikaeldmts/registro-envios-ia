@@ -70,7 +70,8 @@ function Contas() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          carregar(Object.fromEntries(new FormData(e.target)), e.target)
+          const form = new FormData(e.target)
+          carregar({ ...Object.fromEntries(form), pode_excluir: form.has('pode_excluir') }, e.target)
         }}
       >
         <fieldset disabled={ocupado}>
@@ -83,6 +84,10 @@ function Contas() {
             <input type="password" name="senha" autoComplete="new-password" required minLength={8} />
           </label>
           <Operacao />
+          <label className="permissao">
+            <input type="checkbox" name="pode_excluir" />
+            Permitir excluir registros e fotos
+          </label>
           <button className="principal">Criar conta</button>
         </fieldset>
       </form>
@@ -109,6 +114,19 @@ function Contas() {
               </button>
             )}
           </header>
+          {u.papel === 'admin' ? (
+            <small>Exclusão sempre permitida</small>
+          ) : (
+            <label className="permissao">
+              <input
+                type="checkbox"
+                checked={u.pode_excluir}
+                disabled={ocupado}
+                onChange={(e) => carregar({ id: u.id, pode_excluir: e.target.checked })}
+              />
+              Permitir excluir registros e fotos
+            </label>
+          )}
         </article>
       ))}
     </section>
@@ -121,6 +139,28 @@ export default function Inicio({ user, falha }) {
   const [tela, abrir] = useState('inicio')
   const [erro, avisar] = useState('')
   const [bloqueado, bloquear] = useState(false)
+  const [podeExcluir, permitir] = useState(!!user?.pode_excluir)
+  useEffect(() => {
+    if (admin || !user?.perfil || !['lote', 'dia'].includes(tela)) return
+    let ativo = true
+    async function consultar() {
+      if (document.hidden) return
+      try {
+        const dados = await api('excluir')
+        if (ativo) permitir(dados.pode_excluir)
+      } catch {
+        if (ativo) permitir(false)
+      }
+    }
+    consultar()
+    const timer = setInterval(consultar, 15000)
+    window.addEventListener('focus', consultar)
+    return () => {
+      ativo = false
+      clearInterval(timer)
+      window.removeEventListener('focus', consultar)
+    }
+  }, [admin, tela, user?.perfil])
   if (falha)
     return (
       <main>
@@ -188,9 +228,15 @@ export default function Inicio({ user, falha }) {
       {tela === 'contas' && user.papel === 'admin' && <Contas />}
       {tela === 'um' && <Conferir perfil={perfil} bloquear={bloquear} />}
       {tela === 'lote' && (
-        <Lote perfil={perfil} login={user.login} bloquear={bloquear} registros={() => abrir('dia')} />
+        <Lote
+          podeExcluir={podeExcluir}
+          perfil={perfil}
+          login={user.login}
+          bloquear={bloquear}
+          registros={() => abrir('dia')}
+        />
       )}
-      {tela === 'dia' && <Dia admin={admin} bloquear={bloquear} />}
+      {tela === 'dia' && <Dia podeExcluir={podeExcluir} admin={admin} bloquear={bloquear} />}
     </main>
   )
 }

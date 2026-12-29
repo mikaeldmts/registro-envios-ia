@@ -43,6 +43,12 @@ A sessão usa token aleatório de 256 bits, com HMAC no banco, validade de 12 ho
 - **Reanalisar fotos do dia** tenta apenas fotos sem registro ou com registro incompleto. Isso inclui fotos aguardando conferência individual. O modo automático exige os seis campos para criar um envio. Campos incertos ficam nulos. Um rastreio já cadastrado na mesma operação vincula a foto ao envio correspondente e preserva os valores preenchidos. O rastreio continua único no banco. Conflitos entre operações não vinculam fotos nem compartilham dados. Sem foto, repetir rastreio retorna conflito. O relatório conta fotos, inclusive as vinculadas a envios existentes.
 - O navegador mantém filas separadas de upload e leitura, uma leitura por vez por fila. Um HTTP 429 interrompe novas leituras daquela fila, mantendo os uploads. Aguarde a renovação da cota antes de reanalisar. A Groq tem timeout de 20 segundos. Uma leitura interrompida no servidor pode ser retomada após dois minutos.
 
+## Exclusão de registros
+
+O admin sempre pode excluir. Em **Contas**, marque **Permitir excluir registros e fotos** na criação ou altere a permissão de uma conta existente. O padrão é desativado. A API verifica a permissão e a operação em cada exclusão.
+
+Na tabela do lote ou do dia, use **Excluir** na linha ou marque várias linhas e use **Excluir selecionados**. Confira a quantidade antes de confirmar. A exclusão é permanente e inclui as fotos selecionadas. Quando várias fotos compartilham um rastreio, o envio permanece até a última foto ser excluída. Se qualquer linha estiver fora do acesso da conta ou indisponível, nenhuma será removida.
+
 ## Privacidade e limites
 
 As fotos contêm dados pessoais. A rota `/api/fotos` exige sessão, responde com `private, no-store` e não oferece URL pública. A leitura envia a imagem inteira à Groq. O prompt pede apenas pedido, NF, nome do destinatário, volume, transportadora e rastreio, mas a IA pode errar. Cubra dados desnecessários, confira as políticas do provedor e defina uma política de retenção e descarte para fotos, registros e backups. Não há exclusão automática de fotos. Restrinja contas à equipe autorizada e considere limitar tentativas de login na infraestrutura.

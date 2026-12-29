@@ -4,9 +4,14 @@ import { rota, hash, admin } from '../../lib/auth.js'
 export default rota(async (req, res, db) => {
   if (req.method === 'GET')
     return res.json(
-      (await db.query('SELECT id,login,papel,perfil,ativo,criado_em FROM usuarios ORDER BY login')).rows
+      (
+        await db.query(
+          "SELECT id,login,papel,perfil,ativo,criado_em,(papel='admin' OR pode_excluir) AS pode_excluir FROM usuarios ORDER BY login"
+        )
+      ).rows
     )
-  const { login, senha, id, ativo, perfil } = req.body ?? {}
+  const { login, senha, id, ativo, perfil, pode_excluir = false } = req.body ?? {}
+  if (typeof pode_excluir !== 'boolean') return res.status(400).json({ erro: 'Permissão inválida.' })
   if (typeof ativo === 'boolean' && /^\d+$/.test(id)) {
     const { rows } = await db.query(
       `WITH conta AS (
@@ -16,6 +21,13 @@ export default rota(async (req, res, db) => {
       [id, ativo]
     )
     if (!rows.length) return res.status(404).json({ erro: 'Conta de usuário não encontrada.' })
+  } else if (id != null && req.body.pode_excluir !== undefined) {
+    if (!/^\d+$/.test(id)) return res.status(400).json({ erro: 'Conta inválida.' })
+    const conta = await db.query(
+      "UPDATE usuarios SET pode_excluir=$1 WHERE id=$2 AND papel='usuario' RETURNING id",
+      [pode_excluir, id]
+    )
+    if (!conta.rows.length) return res.status(404).json({ erro: 'Conta de usuário não encontrada.' })
   } else if (!perfilValido(perfil)) {
     return res.status(400).json({ erro: 'Escolha uma operação válida.' })
   } else if (id != null) {
@@ -38,8 +50,8 @@ export default rota(async (req, res, db) => {
       nome === admin() ||
       !(
         await db.query(
-          'INSERT INTO usuarios(login,senha_hash,perfil) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id',
-          [nome, await hash(senha), perfil]
+          'INSERT INTO usuarios(login,senha_hash,perfil,pode_excluir) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',
+          [nome, await hash(senha), perfil, pode_excluir]
         )
       ).rows.length
     )

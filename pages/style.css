@@ -77,3 +77,8 @@ main:has(.dia) { max-width:1080px }
 .folha dialog > button:last-child { min-height:0; margin-top:16px }
 .folha .detalhes button { background:white; width:auto; min-height:48px; padding:10px; cursor:pointer }
 .folha summary { color:white; text-align:left; cursor:pointer; text-decoration:underline }
+.permissao,.selecao { display:flex; align-items:center; gap:10px; min-height:44px }
+.permissao input,.selecao input { width:22px; height:22px; min-height:0; margin:0; accent-color:#007465; cursor:pointer }
+.folha .excluir { color:#9b271a }
+.folha .acoes.selecao { position:sticky; left:0; width:fit-content; max-width:100%; padding:12px; z-index:1 }
+.folha .acoes .excluir { background:#9b271a; color:white; border:0 }

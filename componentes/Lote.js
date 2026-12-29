@@ -5,7 +5,7 @@ import { arquivo, fila, reduzir } from '../lib/cliente'
 import { flashAutomatico, iluminar, suportaLanterna } from '../lib/flash'
 import { Seletor } from './Conferir'
 
-export default function Lote({ bloquear, registros, perfil, login }) {
+export default function Lote({ bloquear, registros, perfil, login, podeExcluir }) {
   const video = useRef()
   const [trilha, definirTrilha] = useState(null)
   const [flash, definirFlash] = useState('Desligado')
@@ -15,7 +15,7 @@ export default function Lote({ bloquear, registros, perfil, login }) {
   const [fim, encerrar] = useState(false)
   const [fallback, alternar] = useState(false)
   const [erro, avisar] = useState('')
-  const [miniatura, mostrar] = useState('')
+  const [miniatura, mostrar] = useState(null)
   const [abrindo, aguardar] = useState(false)
   const pendentes = itens.filter((i) => i.status === 'pendente' || i.status === 'processando')
   const enviando = itens.filter((i) => !i.salva)
@@ -101,7 +101,7 @@ export default function Lote({ bloquear, registros, perfil, login }) {
       else if (flash === 'Automático') foto = await flashAutomatico(trilha, video.current, reduzir)
       else foto = reduzir(video.current)
       const item = { id: crypto.randomUUID(), foto, hora: new Date(), perfil, autor: login }
-      mostrar(foto)
+      mostrar(item)
       listar((lista) => [item, ...lista])
       enviar(item)
     } catch (e) {
@@ -149,9 +149,13 @@ export default function Lote({ bloquear, registros, perfil, login }) {
         </>
       )}
       {erro && <p role="alert">{erro}</p>}
-      {miniatura && (
+      {!!itens.length && (
         <header>
-          <img className="mini" src={miniatura} alt="Última captura" />
+          <img
+            className="mini"
+            src={miniatura?.foto || itens[0].foto || '/api/fotos?id=' + itens[0].id}
+            alt="Última captura"
+          />
           <strong>{itens.length - enviando.length} salvas no banco</strong>
         </header>
       )}
@@ -161,7 +165,14 @@ export default function Lote({ bloquear, registros, perfil, login }) {
         {itens.filter((i) => i.status === 'erro').length} com erro
       </div>
       {itens.some((i) => i.salva) && (
-        <Folha lista={itens.filter((i) => i.salva).map((i) => ({ ...i, foto_id: i.id }))} />
+        <Folha
+          podeExcluir={podeExcluir}
+          aoExcluir={(ids) => {
+            mostrar((ultima) => (ids.has(ultima?.id) ? null : ultima))
+            listar((lista) => lista.filter((i) => !ids.has(i.id)))
+          }}
+          lista={itens.filter((i) => i.salva).map((i) => ({ ...i, foto_id: i.id }))}
+        />
       )}
       {ocupado && <p>Mantenha esta página aberta até concluir os envios e as leituras.</p>}
       {enviando.some((i) => i.status === 'erro') && (

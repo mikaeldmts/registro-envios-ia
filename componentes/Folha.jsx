@@ -1,15 +1,47 @@
 import React, { useRef, useState } from 'react'
 import { perfis } from '../lib/campos.js'
-import { elegivel, fuso } from '../lib/cliente.js'
+import { api, elegivel, fuso } from '../lib/cliente.js'
 
 const hora = (data) => new Date(data).toLocaleTimeString('pt-BR', { timeZone: fuso, timeStyle: 'short' })
 const chave = (i) => i.foto_id || i.id
 const estados = { registrado: 'Concluído', revisao: 'Revisão', erro: 'Revisão' }
 
-export default function Folha({ lista, conferir, ocupado }) {
+export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir }) {
   const modal = useRef(null)
   const [aberta, abrir] = useState(null)
   const [zoom, ampliar] = useState(false)
+  const [marcadas, marcar] = useState(new Set())
+  const [excluindo, aguardar] = useState(false)
+  const [erro, avisar] = useState('')
+  const selecionadas = lista.filter((i) => marcadas.has(chave(i)))
+  function alternar(i) {
+    const novas = new Set(marcadas)
+    if (novas.has(chave(i))) novas.delete(chave(i))
+    else novas.add(chave(i))
+    marcar(novas)
+  }
+  async function excluir(linhas) {
+    const total = linhas.length
+    const quantidade = total === 1 ? '1 registro' : total + ' registros'
+    if (!window.confirm('Excluir ' + quantidade + ' e as fotos anexadas? Esta ação não pode ser desfeita.'))
+      return
+    aguardar(true)
+    avisar('')
+    try {
+      await api('excluir', {
+        fotos: linhas.filter((i) => i.foto_id).map((i) => i.foto_id),
+        envios: linhas.filter((i) => !i.foto_id).map((i) => String(i.id)),
+        confirmar: total
+      })
+      const removidas = new Set(linhas.map(chave))
+      marcar(new Set([...marcadas].filter((id) => !removidas.has(id))))
+      aoExcluir(removidas)
+    } catch (e) {
+      avisar(e.message)
+    } finally {
+      aguardar(false)
+    }
+  }
   const atual = lista.find((i) => chave(i) === aberta)
   function mostrar(i) {
     abrir(chave(i))
@@ -18,6 +50,17 @@ export default function Folha({ lista, conferir, ocupado }) {
   }
   return (
     <div className="folha">
+      {podeExcluir && selecionadas.length > 0 && (
+        <div className="acoes selecao">
+          <button disabled={excluindo} onClick={() => marcar(new Set())}>
+            Limpar seleção
+          </button>
+          <button className="excluir" disabled={ocupado || excluindo} onClick={() => excluir(selecionadas)}>
+            Excluir selecionados ({selecionadas.length})
+          </button>
+        </div>
+      )}
+      {erro && <p role="alert">{erro}</p>}
       <table>
         <caption>Registro de envios pela transportadora</caption>
         <thead>
@@ -37,6 +80,20 @@ export default function Folha({ lista, conferir, ocupado }) {
                   {i.pedido || '—'}
                   <small>{estados[i.status] || 'Pendente'}</small>
                 </button>
+                {podeExcluir && (
+                  <div className="selecao" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label={'Selecionar registro ' + (i.pedido || hora(i.hora))}
+                      disabled={excluindo || ocupado}
+                      checked={marcadas.has(chave(i))}
+                      onChange={() => alternar(i)}
+                    />
+                    <button className="excluir" disabled={excluindo || ocupado} onClick={() => excluir([i])}>
+                      Excluir
+                    </button>
+                  </div>
+                )}
               </td>
               <td>{i.nf || '—'}</td>
               <td>{i.cliente || '—'}</td>

@@ -5,7 +5,7 @@ import { perfis } from '../lib/campos'
 import Conferir from './Conferir'
 import Folha from './Folha'
 
-export default function Dia({ bloquear, admin }) {
+export default function Dia({ bloquear, admin, podeExcluir }) {
   const [perfil, filtrar] = useState('')
   const versao = useRef(0)
   const [data, selecionar] = useState(() => hoje())
@@ -120,7 +120,18 @@ export default function Dia({ bloquear, admin }) {
         {resumo && <p role="status">{resumo}</p>}
         {ocupado && !resumo && <p>Carregando…</p>}
       </section>
-      <Folha lista={lista} conferir={abrir} ocupado={ocupado} />
+      <Folha
+        key={data + perfil}
+        podeExcluir={podeExcluir}
+        aoExcluir={(ids) => {
+          versao.current++
+          listar((linhas) => linhas.filter((i) => !ids.has(i.foto_id || i.id)))
+          relatar('')
+        }}
+        lista={lista}
+        conferir={abrir}
+        ocupado={ocupado}
+      />
     </>
   )
 }
