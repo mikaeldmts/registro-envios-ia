@@ -22,6 +22,14 @@ const dados = {
 }
 const chefe = { login: 'dono', senha: 'senha admin' }
 const usuario = { perfil: 'nb', login: 'bia', senha: 'senha fictícia' }
+function configurarChaves(...chaves) {
+  for (let i = 0; i < 6; i++) {
+    const nome = i ? 'GROQ_API_KEY_' + (i + 1) : 'GROQ_API_KEY'
+    if (chaves[i] === undefined) delete process.env[nome]
+    else process.env[nome] = chaves[i]
+  }
+}
+
 async function iniciar(t) {
   const db = new PGlite()
   const anterior = { ...process.env }
@@ -29,6 +37,7 @@ async function iniciar(t) {
     process.env = anterior
     await db.close()
   })
+  configurarChaves()
   Object.assign(process.env, {
     LOGIN_ADMIN: chefe.login,
     SENHA_ADMIN: chefe.senha,
@@ -194,12 +203,11 @@ test('Groq: contingência e seleção dos campos operacionais', async (t) => {
     const r = await groq(foto)
     return { code: r.status, body: r.campos || r }
   }
-  const chave = process.env.GROQ_API_KEY
+  const anterior = { ...process.env }
   t.after(() => {
-    if (chave === undefined) delete process.env.GROQ_API_KEY
-    else process.env.GROQ_API_KEY = chave
+    process.env = anterior
   })
-  delete process.env.GROQ_API_KEY
+  configurarChaves()
   assert.equal((await chamar()).code, 503)
   process.env.GROQ_API_KEY = 'teste'
   let status = 401
@@ -470,4 +478,97 @@ test('resposta da IA em andamento não recria a foto ou o envio excluído', asyn
   assert.equal((await leitura).body.ignorada, true)
   assert.deepEqual((await api(envios, admin, null, { dia })).body, [])
   assert.deepEqual((await api(envios, admin)).body, [])
+})
+
+const ficticias = Array.from({ length: 6 }, (_, i) => 'credencial-ficticia-' + (i + 1))
+const sucesso = () => Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
+
+function simularGroq(t, responder) {
+  const indices = []
+  t.mock.method(globalThis, 'fetch', async (_, op) => {
+    const indice = ficticias.findIndex((c) => op.headers.Authorization === 'Bearer ' + c) + 1
+    indices.push(indice)
+    return responder(indice, op)
+  })
+  return indices
+}
+
+test('429 na primeira chave usa a segunda sem repetir a foto ou a tentativa no banco', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  configurarChaves(...ficticias)
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto })
+  const corpos = new Set()
+  const indices = simularGroq(t, (indice, op) => {
+    corpos.add(op.body)
+    return indice === 1 ? new Response(null, { status: 429 }) : sucesso()
+  })
+  const resposta = await api(ler, admin, { id, automatico: true })
+  assert.deepEqual(indices, [1, 2])
+  assert.equal(corpos.size, 1)
+  assert.equal(resposta.body.status, 'registrado')
+  assert.deepEqual((await db.query('SELECT id,tentativas FROM fotos')).rows, [{ id, tentativas: 1 }])
+  assert.equal((await api(envios, admin)).body.length, 1)
+})
+
+test('seis limites mantêm a foto pendente, sem credenciais nos logs, resposta ou motivo, e permitem recheck', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  configurarChaves(...ficticias)
+  const id = crypto.randomUUID()
+  const { dia } = (await api(fotos, admin, { id, foto })).body
+  const logs = []
+  for (const metodo of ['log', 'warn', 'error', 'info', 'debug'])
+    t.mock.method(console, metodo, (...args) => logs.push(args))
+  let limite = true
+  const indices = simularGroq(t, (_, op) =>
+    limite ? Response.json({ error: { message: op.headers.Authorization } }, { status: 429 }) : sucesso()
+  )
+  const processar = () => api(ler, admin, { id, automatico: true })
+  const resposta = await processar()
+  assert.deepEqual(indices, [1, 2, 3, 4, 5, 6])
+  assert.equal(resposta.code, 429)
+  assert.equal(resposta.body.status, 'pendente')
+  const linha = (await api(envios, admin, null, { dia })).body[0]
+  assert.equal(linha.status, 'pendente')
+  assert.equal(linha.foto_id, id)
+  assert.equal((await api(fotos, admin, null, { id })).code, 200)
+  const gravado = (await db.query('SELECT ultimo_erro,campos FROM fotos')).rows
+  assert.equal(logs.length, 0)
+  assert.ok(!JSON.stringify([resposta.body, linha, gravado]).includes('credencial-ficticia'))
+  limite = false
+  assert.equal((await processar()).body.status, 'registrado')
+})
+
+test('rotação ignora lacunas, marcadores, espaços e repetições', async (t) => {
+  const anterior = { ...process.env }
+  t.after(() => {
+    process.env = anterior
+  })
+  configurarChaves('  ', 'placeholder', undefined, 'gsk_xxxxxx', 'sua_chave_aqui', ' ' + ficticias[5] + ' ')
+  const indices = simularGroq(t, (i) => (i === 6 ? sucesso() : new Response(null, { status: 401 })))
+  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
+  configurarChaves(ficticias[0], ficticias[0], 'gsk_exemplo', '<chave>', '', ficticias[5])
+  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
+  assert.deepEqual(indices, [6, 1, 6])
+})
+
+test('cota e autenticação alternam chaves, acesso esgotado fica pendente e imagem inválida não gira', async (t) => {
+  const { api, admin } = await iniciar(t)
+  configurarChaves(...ficticias.slice(0, 3))
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto })
+  const respostas = [
+    Response.json({ error: { code: 'insufficient_quota' } }, { status: 400 }),
+    new Response(null, { status: 403 }),
+    sucesso(),
+    ...[401, 403, 401].map((status) => new Response(null, { status })),
+    Response.json({ error: { code: 'invalid_image' } }, { status: 400 })
+  ]
+  const indices = simularGroq(t, () => respostas.shift())
+  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
+  const resposta = await api(ler, admin, { id, automatico: true })
+  assert.equal(resposta.code, 503)
+  assert.equal(resposta.body.status, 'pendente')
+  assert.equal((await groq(foto)).status, 502)
+  assert.deepEqual(indices, [1, 2, 3, 1, 2, 3, 1])
 })

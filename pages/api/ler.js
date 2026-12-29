@@ -43,7 +43,7 @@ export default rota(async (req, res, db, user) => {
       : foto.envio_id
         ? 'Rastreio divergente. Confira manualmente.'
         : 'Aguardando conferência')
-  const estado = erro && status !== 429 ? 'erro' : 'pendente'
+  const estado = erro && ![429, 503].includes(status) ? 'erro' : 'pendente'
   const revisao = !!campos || status === 422
   const resultado = await db.query(
     `UPDATE fotos SET status=$2,revisao=$6,ultimo_erro=$3,campos=coalesce($4::jsonb,campos)

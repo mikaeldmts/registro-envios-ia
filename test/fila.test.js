@@ -46,3 +46,16 @@ test('seleção do recheck exclui foto completa, legado e leitura em andamento',
     ['a', 'a', 'a', 'b', 'c']
   )
 })
+
+test('sem acesso à Groq, a fila mantém os próximos uploads e pausa somente as leituras', async () => {
+  const chamadas = []
+  const f = fila(async (rota) => {
+    chamadas.push(rota)
+    if (rota === 'ler') throw Object.assign(Error('sem acesso'), { code: 503, corpo: { status: 'pendente' } })
+  })
+  const estados = {}
+  for (const id of [1, 2]) await f.enviar(id, 'jpeg', (estado) => (estados[id] = estado.status))
+  await f.ler(3, () => {})
+  assert.deepEqual(chamadas, ['fotos', 'ler', 'fotos'])
+  assert.deepEqual(Object.values(estados), ['pendente', 'pendente'])
+})

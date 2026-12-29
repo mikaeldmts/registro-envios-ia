@@ -16,13 +16,22 @@ Preencha `.env.local` com valores próprios. Use a saída aleatória do último 
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL do Neon. Prefira o endpoint pooled com TLS verificado. |
 | `GROQ_API_KEY` | Acesso a `qwen/qwen3.8-27b` no endpoint OpenAI da Groq. Sem chave, a foto fica salva e a conferência manual continua disponível. |
+| `GROQ_API_KEY_2`, `GROQ_API_KEY_3`, `GROQ_API_KEY_4`, `GROQ_API_KEY_5`, `GROQ_API_KEY_6` | Chaves adicionais opcionais da Groq, usadas em ordem numérica. |
 | `LOGIN_ADMIN` | Login reservado ao administrador, diferente dos logins da equipe. |
 | `SENHA_ADMIN` | Senha forte e exclusiva do administrador. Sem um dos dois valores, a tela avisa que o admin está indisponível. Contas comuns existentes continuam funcionando. |
 | `SESSION_SECRET` | Segredo aleatório com pelo menos 32 caracteres. Obrigatório para entrar. Trocar o segredo invalida as sessões existentes. |
 
 Rode `npm run dev` e abra [localhost:3000](http://localhost:3000). Use HTTPS no celular, inclusive para acessar a câmera. Para validar, rode `npm test` e `npm run build`. Use `npm start` após o build. Os testes usam PostgreSQL em memória (PGlite) e simulam a Groq.
 
-Na Vercel, use o preset Next.js, a branch `main` e as cinco variáveis em Production, sem prefixo público. Faça novo deploy após configurá-las. A primeira conexão inicializa tabelas e índices automaticamente, preservando `envios`. O usuário do banco precisa de permissão para criar e alterar tabelas e criar índices, usar sequências, consultar, inserir, atualizar e excluir sessões. Valide com etiquetas fictícias antes de usar dados pessoais.
+Na Vercel, use o preset Next.js, a branch `main` e as variáveis em Production, sem prefixo público. Faça novo deploy após configurá-las. A primeira conexão inicializa tabelas e índices automaticamente, preservando `envios`. O usuário do banco precisa de permissão para criar e alterar tabelas e criar índices, usar sequências, consultar, inserir, atualizar e excluir sessões. Valide com etiquetas fictícias antes de usar dados pessoais.
+
+## Rotação de chaves da Groq
+
+Configure de uma a seis chaves no servidor, sem prefixo `NEXT_PUBLIC_`. Cada leitura começa na primeira chave disponível, na ordem da tabela. Variáveis ausentes, vazias, repetidas ou com marcadores como `placeholder`, `sua_chave_aqui` ou `gsk_xxxxx` são ignoradas.
+
+Em caso de limite (HTTP 429), cota, autenticação ou permissão da chave, o servidor tenta a próxima com a mesma foto salva e o mesmo perfil. Cada chave é usada no máximo uma vez por leitura, com 20 segundos no total. Erros de imagem ou de conexão não disparam rotação. Chaves da mesma organização podem compartilhar limites.
+
+Se não houver chave disponível ou todas forem recusadas, a foto fica pendente. A fila pausa as leituras e mantém os uploads. Após corrigir o acesso ou renovar a cota, use **Reanalisar fotos do dia**. O sistema não exibe chaves nem repassa mensagens de erro do provedor.
 
 ## Acesso
 
@@ -41,7 +50,7 @@ A sessão usa token aleatório de 256 bits, com HMAC no banco, validade de 12 ho
 - **Flash no lote** alterna entre desligado, automático (só no escuro) e lanterna contínua. O botão só aparece em câmeras compatíveis e pode ficar indisponível no iPhone com Safari.
 - **Registros do dia** usa o dia de chegada da foto ao banco em America/Fortaleza. Envios sem foto usam a data de registro. Toque para consultar, ampliar ou resolver pendências. A tabela mostra uma linha por foto com o login de quem fotografou. Amarelo indica pendência, verde indica conclusão e salmão indica revisão. A fila atualiza a tabela no lote e a consulta diária é renovada a cada quatro segundos.
 - **Reanalisar fotos do dia** tenta apenas fotos sem registro ou com registro incompleto. Isso inclui fotos aguardando conferência individual. O modo automático exige os seis campos para criar um envio. Campos incertos ficam nulos. Um rastreio já cadastrado na mesma operação vincula a foto ao envio correspondente e preserva os valores preenchidos. O rastreio continua único no banco. Conflitos entre operações não vinculam fotos nem compartilham dados. Sem foto, repetir rastreio retorna conflito. O relatório conta fotos, inclusive as vinculadas a envios existentes.
-- O navegador mantém filas separadas de upload e leitura, uma leitura por vez por fila. Um HTTP 429 interrompe novas leituras daquela fila, mantendo os uploads. Aguarde a renovação da cota antes de reanalisar. A Groq tem timeout de 20 segundos. Uma leitura interrompida no servidor pode ser retomada após dois minutos.
+- O navegador mantém filas separadas de upload e leitura, uma leitura por vez por fila. Uma leitura interrompida no servidor pode ser retomada após dois minutos.
 
 ## Exclusão de registros
 
