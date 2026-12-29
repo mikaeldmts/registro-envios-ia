@@ -2,6 +2,7 @@ import Head from 'next/head'
 import { useEffect, useState } from 'react'
 import { Camera, Layers, Package, History, Users, LogOut, ChevronRight, ArrowLeft } from 'lucide-react'
 import { sessao } from '../lib/auth'
+import { perfis } from '../lib/campos'
 import { api } from '../lib/cliente'
 import Conferir from '../componentes/Conferir'
 import Lote from '../componentes/Lote'
@@ -16,6 +17,31 @@ export async function getServerSideProps({ req, res }) {
     return { props: { falha: true } }
   }
   return { redirect: { destination: '/login', permanent: false } }
+}
+
+function Operacao({ valor, mudar, desativado }) {
+  return (
+    <label>
+      Operação
+      <select
+        name="perfil"
+        required
+        disabled={desativado}
+        defaultValue={valor === undefined ? '' : undefined}
+        value={valor}
+        onChange={mudar}
+      >
+        <option value="" disabled>
+          Selecione
+        </option>
+        {Object.entries(perfis).map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
 }
 
 function Contas() {
@@ -56,6 +82,7 @@ function Contas() {
             Senha inicial
             <input type="password" name="senha" autoComplete="new-password" required minLength={8} />
           </label>
+          <Operacao />
           <button className="principal">Criar conta</button>
         </fieldset>
       </form>
@@ -63,7 +90,17 @@ function Contas() {
       {lista.map((u) => (
         <article key={u.id}>
           <header>
-            <strong>{u.login}</strong>
+            <strong>
+              {u.login}
+              <small>{perfis[u.perfil]}</small>
+            </strong>
+            {u.papel === 'usuario' && !u.perfil && (
+              <Operacao
+                valor=""
+                desativado={ocupado}
+                mudar={(e) => carregar({ id: u.id, perfil: e.target.value })}
+              />
+            )}
             {u.papel === 'admin' ? (
               'Administrador'
             ) : (
@@ -79,6 +116,8 @@ function Contas() {
 }
 
 export default function Inicio({ user, falha }) {
+  const [perfil, escolher] = useState(user?.perfil || 'nb')
+  const admin = user?.papel === 'admin'
   const [tela, abrir] = useState('inicio')
   const [erro, avisar] = useState('')
   const [bloqueado, bloquear] = useState(false)
@@ -125,7 +164,14 @@ export default function Inicio({ user, falha }) {
         </button>
       </header>
       {erro && <p role="alert">{erro}</p>}
-      {tela === 'inicio' && (
+      {!admin && !user.perfil && (
+        <p>Peça ao administrador para definir sua operação e recarregue a página.</p>
+      )}
+      {admin && tela === 'inicio' && <Operacao valor={perfil} mudar={(e) => escolher(e.target.value)} />}
+      {(admin || user.perfil) && tela !== 'dia' && tela !== 'contas' && (tela !== 'inicio' || !admin) && (
+        <strong>{perfis[perfil]}</strong>
+      )}
+      {tela === 'inicio' && (admin || user.perfil) && (
         <nav className="inicio">
           {menu.map(([id, Icon, titulo, descricao]) => (
             <button key={id} onClick={() => abrir(id)}>
@@ -140,9 +186,11 @@ export default function Inicio({ user, falha }) {
         </nav>
       )}
       {tela === 'contas' && user.papel === 'admin' && <Contas />}
-      {tela === 'um' && <Conferir bloquear={bloquear} />}
-      {tela === 'lote' && <Lote bloquear={bloquear} registros={() => abrir('dia')} />}
-      {tela === 'dia' && <Dia bloquear={bloquear} />}
+      {tela === 'um' && <Conferir perfil={perfil} bloquear={bloquear} />}
+      {tela === 'lote' && (
+        <Lote perfil={perfil} login={user.login} bloquear={bloquear} registros={() => abrir('dia')} />
+      )}
+      {tela === 'dia' && <Dia admin={admin} bloquear={bloquear} />}
     </main>
   )
 }

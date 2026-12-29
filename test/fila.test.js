@@ -34,6 +34,8 @@ test('seleção do recheck exclui foto completa, legado e leitura em andamento',
   const itens = [
     base,
     { ...base, nf: null },
+    { ...base, cliente: null },
+    { ...base, volume: null },
     { foto_id: 'b', status: 'erro' },
     { foto_id: 'c', status: 'pendente' },
     { foto_id: 'd', status: 'processando' },
@@ -41,6 +43,6 @@ test('seleção do recheck exclui foto completa, legado e leitura em andamento',
   ]
   assert.deepEqual(
     itens.filter(elegivel).map((i) => i.foto_id),
-    ['a', 'b', 'c']
+    ['a', 'a', 'a', 'b', 'c']
   )
 })

@@ -11,9 +11,16 @@ import { prepararTabela } from '../lib/banco.js'
 import { ler as groq } from '../lib/groq.js'
 
 const foto = 'data:image/jpeg;base64,/9j/AA=='
-const dados = { codigo_rastreio: 'ab01', pedido: '001', nf: '02', transportadora: 'Correios' }
+const dados = {
+  cliente: 'Pessoa Exemplo',
+  volume: '1/2',
+  codigo_rastreio: 'ab01',
+  pedido: '001',
+  nf: '02',
+  transportadora: 'Correios'
+}
 const chefe = { login: 'dono', senha: 'senha admin' }
-const usuario = { login: 'bia', senha: 'senha fictícia' }
+const usuario = { perfil: 'nb', login: 'bia', senha: 'senha fictícia' }
 async function iniciar(t) {
   const db = new PGlite()
   const anterior = { ...process.env }
@@ -122,7 +129,7 @@ test('captura persistida antes da IA, erros, recheck, duplicidade e dia local', 
   assert.equal((await api(fotos, admin, null, { id })).body.length, 4)
   status = 200
   leitura = { ...dados, nf: null }
-  assert.equal((await processar()).body.status, 'pendente')
+  assert.equal((await processar()).body.status, 'revisao')
   assert.equal((await consultar()).campos.nf, null)
   leitura = dados
   assert.equal((await processar()).body.status, 'registrado')
@@ -152,7 +159,7 @@ test('conferência, autoria do servidor, ordem, unicidade e legado', async (t) =
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
   )
-  assert.equal((await api(ler, admin, { id })).body.status, 'pendente')
+  assert.equal((await api(ler, admin, { id })).body.status, 'revisao')
   assert.deepEqual((await api(envios, admin)).body, [])
   assert.equal((await api(envios, admin, { ...dados, id, colaborador: 'falso', nf: '' })).code, 201)
   assert.equal((await api(envios, admin, { ...dados, codigo_rastreio: ' AB01 ' })).code, 409)
@@ -212,6 +219,8 @@ test('Groq: contingência e seleção dos campos operacionais', async (t) => {
     pedido: '001',
     nf: null,
     transportadora: 'Correios',
+    cliente: null,
+    volume: null,
     codigo_rastreio: null
   })
 })
@@ -230,6 +239,10 @@ test('leitura concorrente não sobrescreve correção manual e leitura parcial v
   })
   const primeira = api(ler, admin, { id, automatico: true })
   await inicio.promise
+  const { dia } = (await api(fotos, admin, { id, foto })).body
+  const emLeitura = (await api(envios, admin, null, { dia })).body[0]
+  assert.equal(emLeitura.status, 'processando')
+  assert.equal(emLeitura.foto_id, id)
   assert.ok((await api(ler, admin, { id, automatico: true })).body.ignorada)
   assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
   fim.resolve()
@@ -242,4 +255,129 @@ test('leitura concorrente não sobrescreve correção manual e leitura parcial v
     (await api(envios, admin)).body.map((r) => r.codigo_rastreio),
     ['AB01']
   )
+})
+
+test('perfis isolam consultas, fotos, correções e recheck inclusive por rastreio', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  const divine = { ...usuario, login: 'operacao2', perfil: 'divine' }
+  assert.equal((await api(usuarios, admin, { ...usuario, perfil: 'outro' })).code, 400)
+  for (const conta of [usuario, divine]) assert.equal((await api(usuarios, admin, conta)).code, 200)
+  const a = (await api(login, null, usuario)).token
+  const b = (await api(login, null, divine)).token
+  const id = crypto.randomUUID()
+  const outro = crypto.randomUUID()
+  const { dia } = (await api(fotos, a, { id, foto, perfil: 'divine' })).body
+  await api(fotos, b, { id: outro, foto })
+  const lista = async (token, perfil) => (await api(envios, token, null, { dia, perfil })).body
+  assert.deepEqual(
+    (await lista(a, 'divine')).map((r) => r.foto_id),
+    [id]
+  )
+  assert.deepEqual(
+    (await lista(b)).map((r) => r.foto_id),
+    [outro]
+  )
+  assert.equal((await lista(admin)).length, 2)
+  assert.equal((await lista(admin, 'divine'))[0].foto_id, outro)
+  assert.equal((await api(fotos, a, null, { id: outro })).code, 404)
+  assert.equal((await api(fotos, admin, null, { id: outro })).code, 200)
+  assert.ok((await api(ler, a, { id: outro, automatico: true })).body.ignorada)
+  assert.equal((await api(envios, a, { id: outro, ...dados })).code, 409)
+  assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
+  assert.equal((await lista(a))[0].colaborador, usuario.login)
+  assert.equal((await api(envios, b)).body.length, 0)
+  assert.equal((await api(envios, b, { id: outro, ...dados })).code, 409)
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: '{"codigo_rastreio":"ab01"}' } }] })
+  )
+  assert.equal((await api(ler, b, { id: outro, automatico: true })).body.status, 'revisao')
+  assert.equal((await lista(b))[0].cliente, null)
+  assert.equal((await api(envios, b, { id: outro, ...dados, codigo_rastreio: 'outro' })).code, 201)
+  assert.equal((await api(envios, admin)).body.length, 2)
+  await db.query('UPDATE fotos SET perfil=NULL WHERE id=$1', [id])
+  await db.query("UPDATE envios SET perfil=NULL WHERE codigo_rastreio='AB01'")
+  assert.equal((await lista(a)).length, 0)
+  assert.equal((await lista(admin)).length, 2)
+  assert.equal((await api(fotos, a, null, { id })).code, 404)
+})
+
+test('foto pendente antes da IA, instruções por operação, nome sem endereço e revisão', async (t) => {
+  const { api, admin } = await iniciar(t)
+  const prompts = []
+  let leitura
+  t.mock.method(globalThis, 'fetch', async (_, op) => {
+    prompts.push(JSON.parse(op.body).messages[0].content[0].text)
+    return Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
+  })
+  for (const perfil of ['nb', 'divine']) {
+    const id = crypto.randomUUID()
+    const { dia } = (await api(fotos, admin, { id, foto, perfil })).body
+    const consultar = async () => (await api(envios, admin, null, { dia, perfil })).body[0]
+    assert.equal((await consultar()).status, 'pendente')
+    leitura = {
+      ...dados,
+      codigo_rastreio: perfil,
+      cliente: 'Nome Fictício, Rua Exemplo 123',
+      telefone: '000000',
+      volume: null,
+      transportadora: perfil === 'nb' ? 'J&T Express' : 'Total Express'
+    }
+    const processar = () => api(ler, admin, { id, automatico: true, perfil: 'ignorado' })
+    await processar()
+    const parcial = await consultar()
+    assert.equal(parcial.status, 'revisao')
+    assert.equal(parcial.pedido, '001')
+    assert.equal(parcial.cliente, 'Nome Fictício')
+    assert.doesNotMatch(JSON.stringify(parcial), /Rua Exemplo|telefone/)
+    leitura.volume = '1/2'
+    await processar()
+    const completa = await consultar()
+    assert.equal(completa.status, 'registrado')
+    assert.equal(completa.volume, '1/2')
+    assert.equal(completa.cliente, 'Nome Fictício')
+  }
+  assert.match(prompts[0], /pedido manuscrito.*lateral.*J&T.*NF impressa em letra pequena.*rodapé/)
+  assert.match(prompts[2], /Total Express.*impressos.*QR code.*código de barras/)
+  assert.doesNotMatch(prompts[2], /manuscrito/)
+})
+
+test('conta antiga aguarda atribuição de perfil pelo admin', async (t) => {
+  const { api, db, admin } = await iniciar(t)
+  await api(usuarios, admin, usuario)
+  const { id } = (await db.query("UPDATE usuarios SET perfil=NULL WHERE papel='usuario' RETURNING id"))
+    .rows[0]
+  const token = (await api(login, null, usuario)).token
+  assert.equal((await api(envios, token)).code, 403)
+  assert.equal((await api(usuarios, admin, { id, perfil: 'divine' })).code, 200)
+  assert.equal((await api(envios, token)).code, 200)
+  assert.equal((await api(usuarios, admin, { id, perfil: 'nb' })).code, 409)
+})
+
+test('migração aditiva mantém foto e envio anteriores mesmo após nova inicialização', async (t) => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec(`
+    CREATE TABLE usuarios (id BIGSERIAL PRIMARY KEY, login TEXT, senha_hash TEXT);
+    CREATE TABLE envios (id BIGSERIAL PRIMARY KEY, codigo_rastreio TEXT UNIQUE, colaborador TEXT);
+    CREATE TABLE fotos (id UUID PRIMARY KEY, dia DATE, imagem BYTEA, envio_id BIGINT, status TEXT);
+    INSERT INTO usuarios(login) VALUES ('teste');
+    INSERT INTO envios(codigo_rastreio,colaborador) VALUES ('EXEMPLO','teste');
+    INSERT INTO fotos VALUES (gen_random_uuid(), current_date, 'abc', 1, 'registrado');
+  `)
+  await prepararTabela(db)
+  await prepararTabela({ query: (sql) => db.query(sql) })
+  const { rows } = await db.query(`SELECT f.perfil, f.status, octet_length(imagem) AS tamanho,
+    e.codigo_rastreio, e.cliente, e.volume, u.perfil AS conta
+    FROM fotos f JOIN envios e ON e.id=f.envio_id JOIN usuarios u ON e.colaborador=u.login`)
+  assert.deepEqual(rows, [
+    {
+      perfil: null,
+      status: 'registrado',
+      tamanho: 3,
+      codigo_rastreio: 'EXEMPLO',
+      cliente: null,
+      volume: null,
+      conta: null
+    }
+  ])
 })

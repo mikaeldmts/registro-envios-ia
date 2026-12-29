@@ -59,7 +59,7 @@ export function Foto({ src }) {
   )
 }
 
-export default function Conferir({ item, bloquear, voltar }) {
+export default function Conferir({ item, bloquear, voltar, perfil }) {
   const [dados, definir] = useState(item?.envio_id ? item : item?.campos || {})
   const [id, vincular] = useState(item?.foto_id)
   const [rascunho, guardar] = useState(null)
@@ -80,7 +80,7 @@ export default function Conferir({ item, bloquear, voltar }) {
     confirmar('')
     esperar('Salvando foto…')
     try {
-      const nova = file ? { id: crypto.randomUUID(), foto: await arquivo(file) } : rascunho
+      const nova = file ? { id: crypto.randomUUID(), perfil, foto: await arquivo(file) } : rascunho
       guardar(nova)
       pendente = true
       await api('fotos', nova)
@@ -111,8 +111,8 @@ export default function Conferir({ item, bloquear, voltar }) {
     esperar('Gravando…')
     avisar('')
     try {
-      const { codigo_rastreio, pedido, nf, transportadora } = dados
-      await api('envios', { id, codigo_rastreio, pedido, nf, transportadora })
+      const { codigo_rastreio, pedido, nf, transportadora, cliente, volume } = dados
+      await api('envios', { id, perfil, codigo_rastreio, pedido, nf, transportadora, cliente, volume })
       limpar()
       confirmar('Envio registrado. Um rastreio repetido usa o envio existente.')
       voltar?.()
@@ -186,6 +186,25 @@ export default function Conferir({ item, bloquear, voltar }) {
                   <input maxLength={80} readOnly={!!(item?.envio_id && item.nf)} {...campo('nf')} />
                 </label>
               </div>
+              <div className="par">
+                <label>
+                  Cliente · somente o nome
+                  <input
+                    maxLength={150}
+                    readOnly={!!(item?.envio_id && item.cliente)}
+                    {...campo('cliente')}
+                  />
+                </label>
+                <label>
+                  Volume
+                  <input
+                    placeholder="Ex. 1/2"
+                    maxLength={16}
+                    readOnly={!!(item?.envio_id && item.volume)}
+                    {...campo('volume')}
+                  />
+                </label>
+              </div>
               <label>
                 Código de rastreio
                 <input required readOnly={!!item?.envio_id} maxLength={80} {...campo('codigo_rastreio')} />
@@ -199,7 +218,7 @@ export default function Conferir({ item, bloquear, voltar }) {
                   ))}
                 </select>
               </label>
-              <p>Pedido e NF são opcionais na confirmação manual. Não informe dados pessoais.</p>
+              <p>Campos em branco ficam para revisão. Não informe endereço, telefone ou documento.</p>
               <div className="acoes">
                 <button type="button" onClick={voltar || limpar}>
                   {item ? 'Voltar' : 'Cancelar'}

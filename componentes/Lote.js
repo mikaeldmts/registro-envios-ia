@@ -1,15 +1,16 @@
+import Folha from './Folha'
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Zap, ZapOff } from 'lucide-react'
 import { arquivo, fila, reduzir } from '../lib/cliente'
 import { flashAutomatico, iluminar, suportaLanterna } from '../lib/flash'
 import { Seletor } from './Conferir'
 
-export default function Lote({ bloquear, registros }) {
+export default function Lote({ bloquear, registros, perfil, login }) {
   const video = useRef()
   const [trilha, definirTrilha] = useState(null)
   const [flash, definirFlash] = useState('Desligado')
   const [ajustando, ajustar] = useState(false)
-  const [filaLote] = useState(() => fila())
+  const [filaLote] = useState(() => fila(undefined, perfil))
   const [itens, listar] = useState([])
   const [fim, encerrar] = useState(false)
   const [fallback, alternar] = useState(false)
@@ -80,7 +81,9 @@ export default function Lote({ bloquear, registros }) {
           i.id === id
             ? {
                 ...i,
+                ...patch.campos,
                 ...patch,
+                id: i.id,
                 ...(patch.salva ? { foto: null } : {}),
                 final: !!(patch.analisada || patch.motivo || patch.status === 'registrado')
               }
@@ -97,7 +100,7 @@ export default function Lote({ bloquear, registros }) {
       if (file) foto = await arquivo(file)
       else if (flash === 'Automático') foto = await flashAutomatico(trilha, video.current, reduzir)
       else foto = reduzir(video.current)
-      const item = { id: crypto.randomUUID(), foto }
+      const item = { id: crypto.randomUUID(), foto, hora: new Date(), perfil, autor: login }
       mostrar(foto)
       listar((lista) => [item, ...lista])
       enviar(item)
@@ -128,7 +131,9 @@ export default function Lote({ bloquear, registros }) {
                 <Camera />
                 Capturar
               </button>
-              <button disabled={abrindo} onClick={() => alternar(true)}>Usar seletor de fotos</button>
+              <button disabled={abrindo} onClick={() => alternar(true)}>
+                Usar seletor de fotos
+              </button>
             </>
           ) : (
             <>
@@ -152,8 +157,12 @@ export default function Lote({ bloquear, registros }) {
       )}
       <div role="status">
         {itens.filter((i) => i.status === 'registrado').length} registradas · {pendentes.length} pendentes ·{' '}
+        {itens.filter((i) => i.status === 'revisao').length} para revisão ·{' '}
         {itens.filter((i) => i.status === 'erro').length} com erro
       </div>
+      {itens.some((i) => i.salva) && (
+        <Folha lista={itens.filter((i) => i.salva).map((i) => ({ ...i, foto_id: i.id }))} />
+      )}
       {ocupado && <p>Mantenha esta página aberta até concluir os envios e as leituras.</p>}
       {enviando.some((i) => i.status === 'erro') && (
         <button onClick={() => enviando.filter((i) => i.status === 'erro').forEach(enviar)}>

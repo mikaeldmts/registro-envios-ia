@@ -1,11 +1,12 @@
+import { perfilValido } from '../../lib/campos.js'
 import { rota, hash, admin } from '../../lib/auth.js'
 
 export default rota(async (req, res, db) => {
   if (req.method === 'GET')
     return res.json(
-      (await db.query('SELECT id,login,papel,ativo,criado_em FROM usuarios ORDER BY login')).rows
+      (await db.query('SELECT id,login,papel,perfil,ativo,criado_em FROM usuarios ORDER BY login')).rows
     )
-  const { login, senha, id, ativo } = req.body ?? {}
+  const { login, senha, id, ativo, perfil } = req.body ?? {}
   if (typeof ativo === 'boolean' && /^\d+$/.test(id)) {
     const { rows } = await db.query(
       `WITH conta AS (
@@ -15,6 +16,14 @@ export default rota(async (req, res, db) => {
       [id, ativo]
     )
     if (!rows.length) return res.status(404).json({ erro: 'Conta de usuário não encontrada.' })
+  } else if (!perfilValido(perfil)) {
+    return res.status(400).json({ erro: 'Escolha uma operação válida.' })
+  } else if (id != null) {
+    const conta = await db.query(
+      "UPDATE usuarios SET perfil=$1 WHERE id=$2 AND papel='usuario' AND perfil IS NULL RETURNING id",
+      [perfil, id]
+    )
+    if (!conta.rows.length) return res.status(409).json({ erro: 'Conta indisponível para atribuição.' })
   } else {
     const nome = typeof login === 'string' && login.trim().toLowerCase()
     if (
@@ -29,8 +38,8 @@ export default rota(async (req, res, db) => {
       nome === admin() ||
       !(
         await db.query(
-          'INSERT INTO usuarios(login,senha_hash) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id',
-          [nome, await hash(senha)]
+          'INSERT INTO usuarios(login,senha_hash,perfil) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id',
+          [nome, await hash(senha), perfil]
         )
       ).rows.length
     )

@@ -1,50 +1,48 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { api, elegivel, fila, fuso, hoje } from '../lib/cliente'
-import Conferir, { Foto } from './Conferir'
+import { api, elegivel, fila, hoje } from '../lib/cliente'
+import { perfis } from '../lib/campos'
+import Conferir from './Conferir'
+import Folha from './Folha'
 
-const hora = (data) => new Date(data).toLocaleTimeString('pt-BR', { timeZone: fuso, timeStyle: 'short' })
-function campos(d) {
-  return (
-    <>
-      <strong>
-        {d.pedido || '—'} / {d.nf || '—'}
-      </strong>
-      <small>
-        {d.transportadora || 'Sem transportadora'} · {d.codigo_rastreio || 'Sem rastreio'}
-      </small>
-    </>
-  )
-}
-
-export default function Dia({ bloquear }) {
+export default function Dia({ bloquear, admin }) {
+  const [perfil, filtrar] = useState('')
+  const versao = useRef(0)
   const [data, selecionar] = useState(() => hoje())
   const [lista, listar] = useState([])
   const [item, abrir] = useState(null)
   const [erro, avisar] = useState('')
   const [resumo, relatar] = useState('')
-  const [ocupado, aguardar] = useState(true)
-  const pendentes = lista.filter((i) => !i.envio_id && i.foto_id)
-  const registros = new Map()
-  for (const i of lista.filter((i) => i.id)) {
-    if (!registros.has(i.id)) registros.set(i.id, { ...i, fotos: [] })
-    if (i.foto_id) registros.get(i.id).fotos.push(i)
-  }
+  const [ocupado, aguardar] = useState(false)
   const candidatos = lista.filter(elegivel)
   async function carregar() {
-    aguardar(true)
-    avisar('')
+    const atual = ++versao.current
     try {
-      listar(await api('envios?dia=' + data))
+      const linhas = await api('envios?dia=' + data + '&perfil=' + perfil)
+      if (atual !== versao.current) return
+      listar(linhas)
+      avisar('')
     } catch (e) {
+      if (atual !== versao.current) return
+      if ([401, 403].includes(e.code)) listar([])
       avisar(e.message)
-    } finally {
-      aguardar(false)
     }
   }
   useEffect(() => {
-    if (data) carregar()
-  }, [data])
+    if (!data || item) return
+    let timer
+    let ativo = true
+    async function atualizar() {
+      if (!document.hidden) await carregar()
+      if (ativo) timer = setTimeout(atualizar, 4000)
+    }
+    atualizar()
+    return () => {
+      ativo = false
+      versao.current++
+      clearTimeout(timer)
+    }
+  }, [data, perfil, item])
   async function reanalisar() {
     aguardar(true)
     bloquear(true)
@@ -68,63 +66,16 @@ export default function Dia({ bloquear }) {
           .join(' ')
     )
     await carregar()
+    aguardar(false)
     bloquear(false)
   }
-  function voltar() {
-    abrir(null)
-    carregar()
-  }
-  if (item && (!item.id || elegivel(item)))
-    return <Conferir item={item} voltar={voltar} bloquear={bloquear} />
-  if (item)
-    return (
-      <section className="inicio">
-        <h2>Pedido / NF</h2>
-        {campos(item)}
-        <small>
-          {item.colaborador} · {hora(item.hora)} · registrado
-        </small>
-        {!item.fotos.length && <p>Registro sem foto.</p>}
-        {item.fotos.map((f) => (
-          <article key={f.foto_id}>
-            <Foto src={'/api/fotos?id=' + f.foto_id} />
-            <small>
-              {f.autor} · {hora(f.hora)}
-            </small>
-            {f.campos && (
-              <div>
-                Leitura original
-                <br />
-                {campos(f.campos)}
-              </div>
-            )}
-          </article>
-        ))}
-        <button onClick={voltar}>Voltar aos registros</button>
-      </section>
-    )
-  function linha(i) {
-    return (
-      <button
-        key={i.foto_id || i.id}
-        className="linha"
-        disabled={ocupado || i.status === 'processando'}
-        onClick={() => abrir(i)}
-      >
-        {campos(i.id ? i : i.campos || {})}
-        <small>
-          {hora(i.hora)} · {i.colaborador} · {i.status}
-        </small>
-        {i.motivo && <small>{i.motivo}</small>}
-      </button>
-    )
-  }
+  if (item) return <Conferir item={item} voltar={() => abrir(null)} bloquear={bloquear} />
   return (
     <>
-      <section className="inicio">
+      <section className="inicio dia">
         <header>
           <h2>Registros do dia</h2>
-          <button disabled={!data || ocupado} onClick={carregar} aria-label="Atualizar">
+          <button disabled={!data || ocupado} onClick={() => carregar()} aria-label="Atualizar">
             <RefreshCw size={19} />
           </button>
         </header>
@@ -141,6 +92,27 @@ export default function Dia({ bloquear }) {
             }}
           />
         </label>
+        {admin && (
+          <label>
+            Operação
+            <select
+              disabled={ocupado}
+              value={perfil}
+              onChange={(e) => {
+                filtrar(e.target.value)
+                listar([])
+                relatar('')
+              }}
+            >
+              <option value="">Todas, incluindo registros antigos</option>
+              {Object.entries(perfis).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
           Reanalisar fotos do dia ({candidatos.length})
         </button>
@@ -148,14 +120,7 @@ export default function Dia({ bloquear }) {
         {resumo && <p role="status">{resumo}</p>}
         {ocupado && !resumo && <p>Carregando…</p>}
       </section>
-      <section>
-        <h2>Para conferir ({pendentes.length})</h2>
-        {pendentes.map(linha)}
-      </section>
-      <section>
-        <h2>Pedido / NF ({registros.size})</h2>
-        {[...registros.values()].map(linha)}
-      </section>
+      <Folha lista={lista} conferir={abrir} ocupado={ocupado} />
     </>
   )
 }
