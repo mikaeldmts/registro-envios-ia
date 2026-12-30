@@ -49,7 +49,7 @@ function estado(r) {
     r.campos && typeof r.campos === 'object' && !Array.isArray(r.campos) ? r.campos : {}
   let status
   if (r.envio_id) status = 'registrado'
-  else if (r.status_banco === 'processando') status = 'erro'
+  else if (r.status_banco === 'processando') status = r.expirada ? 'erro' : 'processando'
   else status = r.revisao || r.status_banco === 'erro' ? 'revisao' : r.status_banco
   const valores = Object.fromEntries(
     camposAnalise.map((k) => [k, r.envio_id ? (r[k] ?? campos[k] ?? null) : (campos[k] ?? null)])
@@ -67,7 +67,7 @@ function estado(r) {
     envio_id: r.envio_id,
     codigo_rastreio: r.codigo_rastreio ?? campos.codigo_rastreio ?? null,
     campos: valores,
-    imagem: 'data:' + (r.mime || 'image/jpeg') + ';base64,' + Buffer.from(r.imagem).toString('base64')
+    imagem: !r.imagem ? undefined : 'data:' + (r.mime || 'image/jpeg') + ';base64,' + Buffer.from(r.imagem).toString('base64')
   }
 }
 
@@ -75,7 +75,11 @@ async function listar(db, req, res) {
   const { id, perfil, estado: estadoPedido } = req.query ?? {}
   if (estadoPedido !== undefined && !['', 'pendentes', 'todos'].includes(estadoPedido))
     return res.status(400).json({ erro: 'Estado inválido. Use pendentes ou todos.' })
-  const todos = estadoPedido === 'todos'
+  const imagem = req.query.imagem
+  if (imagem !== undefined && !['jpeg', 'nao'].includes(imagem))
+    return res.status(400).json({ erro: 'Formato de imagem inválido.' })
+  if (imagem === 'jpeg' && !id) return res.status(400).json({ erro: 'Informe o id.' })
+  const todos = imagem === 'jpeg' || estadoPedido === 'todos'
   const limite = limitePedido(req.query?.limite)
   if (limite === null) return res.status(400).json({ erro: 'Limite deve ser um inteiro de 1 a 20.' })
   const offset = offsetPedido(req.query?.offset)
@@ -97,7 +101,8 @@ async function listar(db, req, res) {
   if (id) {
     const { rows } = await db.query(
       `SELECT f.id,f.perfil,f.status AS status_banco,f.revisao,f.campos,f.envio_id,f.criado_em,
-        f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,f.imagem,f.mime,
+        f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,${imagem === 'nao' ? 'NULL' : 'f.imagem'} AS imagem,f.mime,
+        f.inicio<now()-interval '2 minutes' AS expirada,
         e.codigo_rastreio,e.pedido,e.nf,e.cliente,e.volume,e.transportadora
        FROM fotos f LEFT JOIN envios e ON e.id=f.envio_id
        WHERE ${where} ORDER BY f.criado_em,f.id LIMIT 1`,
@@ -107,6 +112,11 @@ async function listar(db, req, res) {
       return res.status(404).json({
         erro: todos ? 'Foto não encontrada.' : 'Foto não encontrada ou sem pendência.'
       })
+    if (imagem === 'jpeg') {
+      res.setHeader('Content-Type', 'image/jpeg')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      return res.send(Buffer.from(rows[0].imagem))
+    }
     return res.json(estado(rows[0]))
   }
   const total = (
@@ -115,7 +125,8 @@ async function listar(db, req, res) {
   params.push(limite, offset)
   const { rows } = await db.query(
     `SELECT f.id,f.perfil,f.status AS status_banco,f.revisao,f.campos,f.envio_id,f.criado_em,
-      f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,f.imagem,f.mime,
+      f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,${imagem === 'nao' ? 'NULL' : 'f.imagem'} AS imagem,f.mime,
+        f.inicio<now()-interval '2 minutes' AS expirada,
       e.codigo_rastreio,e.pedido,e.nf,e.cliente,e.volume,e.transportadora
      FROM fotos f LEFT JOIN envios e ON e.id=f.envio_id
      WHERE ${where}
@@ -138,7 +149,9 @@ async function salvar(db, req, res) {
   )
     return res.status(400).json({ erro: 'Lista de campos incertos inválida.' })
   for (const k of incertos) campos[k] = null
-  const resultado = await salvarLeitura(db, id, campos)
+  const modo = req.body.modo ?? 'corrigir'
+  if (!['vazios', 'corrigir'].includes(modo)) return res.status(400).json({ erro: 'Modo inválido.' })
+  const resultado = await salvarLeitura(db, id, campos, modo === 'vazios')
   if (resultado.http) return res.status(resultado.http).json({ erro: resultado.erro })
   return res.json(resultado)
 }

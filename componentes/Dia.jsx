@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Printer, RefreshCw } from 'lucide-react'
-import { api, elegivel, fila, hoje } from '../lib/cliente'
+import { api, hoje } from '../lib/cliente'
 import { perfis } from '../lib/campos'
 import Conferir from './Conferir'
 import Folha from './Folha'
@@ -15,11 +15,8 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
   const [copia, congelar] = useState(null)
   const [item, abrir] = useState(null)
   const [erro, avisar] = useState('')
-  const [resumo, relatar] = useState('')
-  const [ocupado, aguardar] = useState(false)
   const tela = useRef({})
   tela.current = { lista, data, perfil, admin, operacao }
-  const candidatos = lista.filter((i) => !i.aguardando_muza && elegivel(i))
   async function carregar() {
     const atual = ++versao.current
     try {
@@ -53,32 +50,6 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
     window.addEventListener('beforeprint', preparar)
     return () => window.removeEventListener('beforeprint', preparar)
   }, [])
-  async function reanalisar() {
-    aguardar(true)
-    bloquear(true)
-    const filaDia = fila()
-    let analisadas = 0,
-      registradas = 0
-    const motivos = {}
-    for (const i of candidatos) {
-      relatar('Reanalisando… ' + analisadas + ' de ' + candidatos.length)
-      await filaDia.ler(i.foto_id, (r) => {
-        if (r.status === 'processando') return
-        if (r.analisada) analisadas++
-        if (r.status === 'registrado') registradas++
-        else motivos[r.motivo] = (motivos[r.motivo] || 0) + 1
-      })
-    }
-    relatar(
-      `${analisadas} reanalisadas · ${registradas} registradas · ${candidatos.length - registradas} pendentes. ` +
-        Object.entries(motivos)
-          .map(([m, n]) => n + ' × ' + m)
-          .join(' ')
-    )
-    await carregar()
-    aguardar(false)
-    bloquear(false)
-  }
   function fotografar() {
     const atual = tela.current
     congelar({
@@ -103,7 +74,7 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
               <Printer size={18} />
               Imprimir folha
             </button>
-            <button disabled={!data || ocupado} onClick={() => carregar()} aria-label="Atualizar">
+            <button disabled={!data} onClick={() => carregar()} aria-label="Atualizar">
               <RefreshCw size={19} />
             </button>
           </div>
@@ -112,12 +83,10 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
           Data em Fortaleza
           <input
             type="date"
-            disabled={ocupado}
             value={data}
             onChange={(e) => {
               selecionar(e.target.value)
               listar([])
-              relatar('')
             }}
           />
         </label>
@@ -125,12 +94,10 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
           <label>
             Operação
             <select
-              disabled={ocupado}
               value={perfil}
               onChange={(e) => {
                 filtrar(e.target.value)
                 listar([])
-                relatar('')
               }}
             >
               <option value="">Todas, incluindo registros antigos</option>
@@ -142,12 +109,7 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
             </select>
           </label>
         )}
-        <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
-          Reanalisar fotos do dia ({candidatos.length})
-        </button>
         {erro && <p role="alert">{erro}</p>}
-        {resumo && <p role="status">{resumo}</p>}
-        {ocupado && !resumo && <p>Carregando…</p>}
       </section>
       <Folha
         key={data + perfil}
@@ -156,11 +118,9 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
         aoExcluir={(ids) => {
           versao.current++
           listar((linhas) => linhas.filter((i) => !ids.has(i.foto_id || i.id)))
-          relatar('')
         }}
         lista={lista}
         conferir={abrir}
-        ocupado={ocupado}
       />
       <Impressao copia={copia} />
     </>

@@ -121,9 +121,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
       guardar(null)
       revisar(true)
       if (salva.muza) return acompanharFoto(nova.id)
-      esperar('Foto salva. Lendo etiqueta…')
-      const r = await api('ler', { id: nova.id })
-      preencher(r)
+      avisar('Foto salva. Aguardando análise ou conferência manual.')
     } catch (e) {
       avisar(e.message)
     } finally {
@@ -190,7 +188,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
             </p>
           )}
           {aguardando && (
-            <p role="status">Foto salva. Leitura em andamento. Você já pode conferir os campos.</p>
+            <p role="status">Foto salva. Aguardando análise da Muza. Você já pode conferir os campos.</p>
           )}
           {ocupado && <p role="status">{ocupado}</p>}
           {rascunho && (

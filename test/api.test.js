@@ -11,7 +11,6 @@ import fotos from '../pages/api/fotos.js'
 import envios from '../pages/api/envios.js'
 import ler from '../pages/api/ler.js'
 import { prepararTabela } from '../lib/banco.js'
-import { ler as groq } from '../lib/groq.js'
 
 const foto = 'data:image/jpeg;base64,/9j/AA=='
 const dados = {
@@ -24,14 +23,6 @@ const dados = {
 }
 const chefe = { login: 'dono', senha: 'senha admin' }
 const usuario = { perfil: 'nb', login: 'bia', senha: 'senha fictícia' }
-function configurarChaves(...chaves) {
-  for (let i = 0; i < 6; i++) {
-    const nome = i ? 'GROQ_API_KEY_' + (i + 1) : 'GROQ_API_KEY'
-    if (chaves[i] === undefined) delete process.env[nome]
-    else process.env[nome] = chaves[i]
-  }
-}
-
 async function iniciar(t) {
   const db = new PGlite()
   const anterior = { ...process.env }
@@ -39,14 +30,13 @@ async function iniciar(t) {
     process.env = anterior
     await db.close()
   })
-  configurarChaves()
   delete process.env.MUZA_API_TOKEN
   delete process.env.MUZA_API_KEY
+  delete process.env.AGENTE_API_KEY
   Object.assign(process.env, {
     LOGIN_ADMIN: chefe.login,
     SENHA_ADMIN: chefe.senha,
     SESSION_SECRET: 'x'.repeat(40),
-    GROQ_API_KEY: 'teste'
   })
   async function api(rota, sessao, body, query, headers) {
     const resp = { code: 200, headers: {} }
@@ -115,68 +105,10 @@ test('sessão, contas, autorização, revogação e configuração', async (t) =
   assert.equal((await api(login, null, usuario)).code, 503)
 })
 
-test('captura persistida antes da IA, erros, recheck, duplicidade e dia local', async (t) => {
-  const { db, api, admin } = await iniciar(t)
-  let status = 429,
-    leitura = dados,
-    chamadas = 0
-  const id = crypto.randomUUID()
-  t.mock.method(globalThis, 'fetch', async (_, op) => {
-    chamadas++
-    const salva = (await db.query('SELECT imagem,status FROM fotos WHERE id=$1', [id])).rows[0]
-    assert.equal(Buffer.from(salva.imagem).toString('base64'), '/9j/AA==')
-    assert.match(op.body, /qwen3.8-27b/)
-    if (!status) throw new DOMException('', 'TimeoutError')
-    return Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] }, { status })
-  })
-  const processar = () => api(ler, admin, { id, automatico: true })
-  assert.ok((await processar()).body.ignorada)
-  for (let i = 0; i < 2; i++) assert.equal((await api(fotos, admin, { id, foto })).code, 201)
-  assert.equal(chamadas, 0)
-  assert.equal((await processar()).code, 429)
-  const consultar = async () => (await db.query('SELECT * FROM fotos WHERE id=$1', [id])).rows[0]
-  assert.equal((await consultar()).status, 'pendente')
-  assert.match((await consultar()).ultimo_erro, /Limite/)
-  status = 0
-  assert.equal((await processar()).code, 504)
-  assert.equal((await consultar()).status, 'erro')
-  assert.equal((await api(fotos, admin, null, { id })).body.length, 4)
-  status = 200
-  leitura = { ...dados, nf: null }
-  assert.equal((await processar()).body.status, 'registrado')
-  assert.equal((await consultar()).campos.nf, null)
-  const parcial = (await api(envios, admin)).body[0]
-  assert.equal(parcial.nf, null)
-  assert.equal(parcial.pedido, dados.pedido)
-  leitura = dados
-  assert.equal((await processar()).body.status, 'registrado')
-  assert.ok((await processar()).body.ignorada)
-  assert.equal(chamadas, 4)
-  const outro = crypto.randomUUID()
-  await api(fotos, admin, { id: outro, foto })
-  assert.equal((await api(ler, admin, { id: outro, automatico: true })).body.status, 'registrado')
-  assert.equal((await api(envios, admin)).body.length, 1)
-  await db.query(
-    "UPDATE fotos SET criado_em='2026-12-29T02:59:59Z', dia=('2026-12-29T02:59:59Z'::timestamptz AT TIME ZONE 'America/Fortaleza')::date WHERE id=$1",
-    [id]
-  )
-  await db.query("UPDATE fotos SET dia='2026-12-29' WHERE id=$1", [outro])
-  const dia = async (dia) => (await api(envios, admin, null, { dia })).body
-  assert.deepEqual(
-    (await dia('2026-12-28')).map((f) => f.foto_id),
-    [id]
-  )
-  assert.equal((await dia('2026-12-29'))[0].envio_id, (await consultar()).envio_id)
-})
-
 test('conferência, autoria do servidor, ordem, unicidade e legado', async (t) => {
   const { api, admin } = await iniciar(t)
   const id = crypto.randomUUID()
   await api(fotos, admin, { id, foto })
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
-  )
-  assert.equal((await api(ler, admin, { id })).body.status, 'revisao')
   assert.deepEqual((await api(envios, admin)).body, [])
   assert.equal((await api(envios, admin, { ...dados, id, colaborador: 'falso', nf: '' })).code, 201)
   assert.equal((await api(envios, admin, { ...dados, codigo_rastreio: ' AB01 ' })).code, 409)
@@ -189,8 +121,6 @@ test('conferência, autoria do servidor, ordem, unicidade e legado', async (t) =
   )
   assert.equal(lista[1].colaborador, 'dono')
   assert.equal(lista[1].nf, null)
-  assert.equal((await api(ler, admin, { id, automatico: true })).body.status, 'registrado')
-  assert.equal((await api(envios, admin)).body[1].nf, '02')
 })
 
 test('inicialização compartilhada e nova tentativa após falha', async () => {
@@ -205,74 +135,6 @@ test('inicialização compartilhada e nova tentativa após falha', async () => {
   assert.equal(a, prepararTabela(db))
   await a
 })
-test('Groq: contingência e seleção dos campos operacionais', async (t) => {
-  const chamar = async () => {
-    const r = await groq(foto)
-    return { code: r.status, body: r.campos || r }
-  }
-  const anterior = { ...process.env }
-  t.after(() => {
-    process.env = anterior
-  })
-  configurarChaves()
-  assert.equal((await chamar()).code, 503)
-  process.env.GROQ_API_KEY = 'teste'
-  let status = 401
-  let content = 'ilegível'
-  t.mock.method(globalThis, 'fetch', async () => {
-    if (!status) throw new DOMException('', 'TimeoutError')
-    return Response.json({ choices: [{ message: { content } }] }, { status })
-  })
-  assert.match((await chamar()).body.erro, /inválida/)
-  status = 429
-  assert.equal((await chamar()).code, 429)
-  status = 0
-  assert.equal((await chamar()).code, 504)
-  status = 200
-  assert.equal((await chamar()).code, 422)
-  content = JSON.stringify({ pedido: '001', nf: null, transportadora: 'Correios', nome: 'ignorar' })
-  assert.deepEqual((await chamar()).body, {
-    pedido: '001',
-    nf: null,
-    transportadora: 'Correios',
-    cliente: null,
-    volume: null,
-    codigo_rastreio: null
-  })
-})
-
-test('leitura concorrente não sobrescreve correção manual e leitura parcial vincula rastreio conhecido', async (t) => {
-  const { api, admin } = await iniciar(t)
-  const id = crypto.randomUUID()
-  await api(fotos, admin, { id, foto })
-  const inicio = Promise.withResolvers()
-  const fim = Promise.withResolvers()
-  let leitura = { ...dados, codigo_rastreio: 'errado' }
-  t.mock.method(globalThis, 'fetch', async () => {
-    inicio.resolve()
-    await fim.promise
-    return Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
-  })
-  const primeira = api(ler, admin, { id, automatico: true })
-  await inicio.promise
-  const { dia } = (await api(fotos, admin, { id, foto })).body
-  const emLeitura = (await api(envios, admin, null, { dia })).body[0]
-  assert.equal(emLeitura.status, 'processando')
-  assert.equal(emLeitura.foto_id, id)
-  assert.ok((await api(ler, admin, { id, automatico: true })).body.ignorada)
-  assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
-  fim.resolve()
-  assert.ok((await primeira).body.ignorada)
-  leitura = { codigo_rastreio: dados.codigo_rastreio, transportadora: dados.transportadora }
-  const copia = crypto.randomUUID()
-  await api(fotos, admin, { id: copia, foto })
-  assert.equal((await api(ler, admin, { id: copia, automatico: true })).body.status, 'registrado')
-  assert.deepEqual(
-    (await api(envios, admin)).body.map((r) => r.codigo_rastreio),
-    ['AB01']
-  )
-})
-
 test('perfis isolam consultas, fotos, correções e recheck inclusive por rastreio', async (t) => {
   const { api, admin, db } = await iniciar(t)
   const divine = { ...usuario, login: 'operacao2', perfil: 'divine' }
@@ -303,11 +165,6 @@ test('perfis isolam consultas, fotos, correções e recheck inclusive por rastre
   assert.equal((await lista(a))[0].colaborador, usuario.login)
   assert.equal((await api(envios, b)).body.length, 0)
   assert.equal((await api(envios, b, { id: outro, ...dados, transportadora: 'Total Express' })).code, 409)
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ choices: [{ message: { content: '{"codigo_rastreio":"ab01"}' } }] })
-  )
-  assert.equal((await api(ler, b, { id: outro, automatico: true })).body.status, 'revisao')
-  assert.equal((await lista(b))[0].cliente, null)
   assert.equal(
     (await api(envios, b, { id: outro, ...dados, transportadora: 'Total Express', codigo_rastreio: 'outro' }))
       .code,
@@ -319,47 +176,6 @@ test('perfis isolam consultas, fotos, correções e recheck inclusive por rastre
   assert.equal((await lista(a)).length, 0)
   assert.equal((await lista(admin)).length, 2)
   assert.equal((await api(fotos, a, null, { id })).code, 404)
-})
-
-test('foto pendente antes da IA, instruções por operação, nome sem endereço e revisão', async (t) => {
-  const { api, admin } = await iniciar(t)
-  const prompts = []
-  let leitura
-  t.mock.method(globalThis, 'fetch', async (_, op) => {
-    prompts.push(JSON.parse(op.body).messages[0].content[0].text)
-    return Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
-  })
-  for (const perfil of ['nb', 'divine']) {
-    const id = crypto.randomUUID()
-    const { dia } = (await api(fotos, admin, { id, foto, perfil })).body
-    const consultar = async () => (await api(envios, admin, null, { dia, perfil })).body[0]
-    assert.equal((await consultar()).status, 'pendente')
-    leitura = {
-      ...dados,
-      codigo_rastreio: perfil,
-      cliente: 'Nome Fictício, Rua Exemplo 123',
-      telefone: '000000',
-      volume: null,
-      transportadora: perfil === 'nb' ? 'J&T Express' : 'Total Express'
-    }
-    const processar = () => api(ler, admin, { id, automatico: true, perfil: 'ignorado' })
-    await processar()
-    const parcial = await consultar()
-    assert.equal(parcial.status, 'registrado')
-    assert.equal(parcial.pedido, '001')
-    assert.equal(parcial.volume, null)
-    assert.equal(parcial.cliente, 'Nome Fictício')
-    assert.doesNotMatch(JSON.stringify(parcial), /Rua Exemplo|telefone/)
-    leitura.volume = '1/2'
-    await processar()
-    const completa = await consultar()
-    assert.equal(completa.status, 'registrado')
-    assert.equal(completa.volume, '1/2')
-    assert.equal(completa.cliente, 'Nome Fictício')
-  }
-  assert.match(prompts[0], /pedido manuscrito.*lateral.*J&T.*NF impressa em letra pequena.*rodapé/)
-  assert.match(prompts[2], /Total Express.*impressos.*QR code.*código de barras/)
-  assert.doesNotMatch(prompts[2], /manuscrito/)
 })
 
 test('conta antiga aguarda atribuição de perfil pelo admin', async (t) => {
@@ -471,128 +287,12 @@ test('permissão na criação só permite excluir o próprio perfil e impede exc
   assert.equal((await api(envios, admin)).body.length, 1)
 })
 
-test('resposta da IA em andamento não recria a foto ou o envio excluído', async (t) => {
-  const { api, admin } = await iniciar(t)
-  const id = crypto.randomUUID()
-  const { dia } = (await api(fotos, admin, { id, foto })).body
-  const inicio = Promise.withResolvers()
-  const fim = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', async () => {
-    inicio.resolve()
-    await fim.promise
-    return Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
-  })
-  const leitura = api(ler, admin, { id, automatico: true })
-  await inicio.promise
-  const resposta = await api(excluir, admin, { fotos: [id], confirmar: 1 })
-  fim.resolve()
-  assert.equal(resposta.code, 200)
-  assert.equal((await leitura).body.ignorada, true)
-  assert.deepEqual((await api(envios, admin, null, { dia })).body, [])
-  assert.deepEqual((await api(envios, admin)).body, [])
-})
-
-const ficticias = Array.from({ length: 6 }, (_, i) => 'credencial-ficticia-' + (i + 1))
-const sucesso = () => Response.json({ choices: [{ message: { content: JSON.stringify(dados) } }] })
-
-function simularGroq(t, responder) {
-  const indices = []
-  t.mock.method(globalThis, 'fetch', async (_, op) => {
-    const indice = ficticias.findIndex((c) => op.headers.Authorization === 'Bearer ' + c) + 1
-    indices.push(indice)
-    return responder(indice, op)
-  })
-  return indices
-}
-
-test('429 na primeira chave usa a segunda sem repetir a foto ou a tentativa no banco', async (t) => {
-  const { api, admin, db } = await iniciar(t)
-  configurarChaves(...ficticias)
-  const id = crypto.randomUUID()
-  await api(fotos, admin, { id, foto })
-  const corpos = new Set()
-  const indices = simularGroq(t, (indice, op) => {
-    corpos.add(op.body)
-    return indice === 1 ? new Response(null, { status: 429 }) : sucesso()
-  })
-  const resposta = await api(ler, admin, { id, automatico: true })
-  assert.deepEqual(indices, [1, 2])
-  assert.equal(corpos.size, 1)
-  assert.equal(resposta.body.status, 'registrado')
-  assert.deepEqual((await db.query('SELECT id,tentativas FROM fotos')).rows, [{ id, tentativas: 1 }])
-  assert.equal((await api(envios, admin)).body.length, 1)
-})
-
-test('seis limites mantêm a foto pendente, sem credenciais nos logs, resposta ou motivo, e permitem recheck', async (t) => {
-  const { api, admin, db } = await iniciar(t)
-  configurarChaves(...ficticias)
-  const id = crypto.randomUUID()
-  const { dia } = (await api(fotos, admin, { id, foto })).body
-  const logs = []
-  for (const metodo of ['log', 'warn', 'error', 'info', 'debug'])
-    t.mock.method(console, metodo, (...args) => logs.push(args))
-  let limite = true
-  const indices = simularGroq(t, (_, op) =>
-    limite ? Response.json({ error: { message: op.headers.Authorization } }, { status: 429 }) : sucesso()
-  )
-  const processar = () => api(ler, admin, { id, automatico: true })
-  const resposta = await processar()
-  assert.deepEqual(indices, [1, 2, 3, 4, 5, 6])
-  assert.equal(resposta.code, 429)
-  assert.equal(resposta.body.status, 'pendente')
-  const linha = (await api(envios, admin, null, { dia })).body[0]
-  assert.equal(linha.status, 'pendente')
-  assert.equal(linha.foto_id, id)
-  assert.equal((await api(fotos, admin, null, { id })).code, 200)
-  const gravado = (await db.query('SELECT ultimo_erro,campos FROM fotos')).rows
-  assert.equal(logs.length, 0)
-  assert.ok(!JSON.stringify([resposta.body, linha, gravado]).includes('credencial-ficticia'))
-  limite = false
-  assert.equal((await processar()).body.status, 'registrado')
-})
-
-test('rotação ignora lacunas, marcadores, espaços e repetições', async (t) => {
-  const anterior = { ...process.env }
-  t.after(() => {
-    process.env = anterior
-  })
-  configurarChaves('  ', 'placeholder', undefined, 'gsk_xxxxxx', 'sua_chave_aqui', ' ' + ficticias[5] + ' ')
-  const indices = simularGroq(t, (i) => (i === 6 ? sucesso() : new Response(null, { status: 401 })))
-  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
-  configurarChaves(ficticias[0], ficticias[0], 'gsk_exemplo', '<chave>', '', ficticias[5])
-  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
-  assert.deepEqual(indices, [6, 1, 6])
-})
-
-test('cota e autenticação alternam chaves, acesso esgotado fica pendente e imagem inválida não gira', async (t) => {
-  const { api, admin } = await iniciar(t)
-  configurarChaves(...ficticias.slice(0, 3))
-  const id = crypto.randomUUID()
-  await api(fotos, admin, { id, foto })
-  const respostas = [
-    Response.json({ error: { code: 'insufficient_quota' } }, { status: 400 }),
-    new Response(null, { status: 403 }),
-    sucesso(),
-    ...[401, 403, 401].map((status) => new Response(null, { status })),
-    Response.json({ error: { code: 'invalid_image' } }, { status: 400 })
-  ]
-  const indices = simularGroq(t, () => respostas.shift())
-  assert.equal((await groq(foto)).campos.pedido, dados.pedido)
-  const resposta = await api(ler, admin, { id, automatico: true })
-  assert.equal(resposta.code, 503)
-  assert.equal(resposta.body.status, 'pendente')
-  assert.equal((await groq(foto)).status, 502)
-  assert.deepEqual(indices, [1, 2, 3, 1, 2, 3, 1])
-})
-
 async function filaMuza(t) {
   const contexto = await iniciar(t)
   const { api, admin } = contexto
   const token = crypto.randomUUID()
   process.env.MUZA_API_TOKEN = token
-  delete process.env.MUZA_JANELA_SEGUNDOS
   delete process.env.MUZA_CLAIM_SEGUNDOS
-  delete process.env.MUZA_REIVINDICACAO_SEGUNDOS
   const chamar = (acao, body, claim, id) =>
     api(muza, null, body, { acao, id }, { authorization: 'Bearer ' + token, 'x-muza-claim': claim })
   async function salvar(perfil = 'nb', individual = false) {
@@ -621,8 +321,7 @@ test('Muza exige token próprio, mesmo com login admin, e fica desativada sem co
   assert.equal((await chamar('pendentes')).code, 404)
   const id = crypto.randomUUID()
   assert.equal((await api(fotos, admin, { id, foto })).body.muza, false)
-  t.mock.method(globalThis, 'fetch', async () => sucesso())
-  assert.equal((await api(ler, admin, { id, automatico: true })).body.status, 'registrado')
+  assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
 })
 
 test('Muza lista metadados mínimos, claim exclusivo, download restrito e nova reserva após expiração', async (t) => {
@@ -710,39 +409,6 @@ test('Muza envia leitura incerta ou individual para revisão e preserva correç�
     (await db.query('SELECT envio_id FROM fotos WHERE id=$1', [individual])).rows[0].envio_id,
     null
   )
-})
-
-test('Muza devolve a foto e a Groq assume uma única vez, com rotação de chaves', async (t) => {
-  const { salvar, pegar, enviar, api, admin, chamar, db } = await filaMuza(t)
-  configurarChaves(...ficticias)
-  const indices = simularGroq(t, (i) => (i === 1 ? new Response(null, { status: 429 }) : sucesso()))
-  const id = await salvar()
-  const { claim } = await pegar()
-  assert.equal((await chamar('devolver', { id }, claim)).code, 200)
-  assert.equal((await enviar(id, claim)).code, 409)
-  await Promise.all([1, 2].map(() => api(ler, admin, { id, acompanhar: true })))
-  const linha = (await db.query('SELECT * FROM fotos WHERE id=$1', [id])).rows[0]
-  assert.equal(linha.origem, 'groq')
-  assert.equal(linha.tentativas, 2)
-  assert.ok(linha.muza_falhou_em)
-  assert.deepEqual(indices, [1, 2])
-  assert.equal((await api(envios, admin)).body[0].origem, 'groq')
-})
-
-test('Muza sem claim dispara Groq no servidor depois da janela, sem navegador', async (t) => {
-  const { salvar, api, admin, pegar } = await filaMuza(t)
-  process.env.MUZA_JANELA_SEGUNDOS = '1'
-  const indices = simularGroq(t, sucesso)
-  const id = await salvar()
-  assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
-  assert.deepEqual(indices, [])
-  for (let i = 0; i < 40; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    if ((await api(envios, admin)).body.length) break
-  }
-  assert.deepEqual(indices, [0])
-  assert.equal((await api(envios, admin)).body[0].origem, 'groq')
-  assert.equal((await pegar()).foto, null)
 })
 
 test('classificação Muza corrige os dois sentidos, separa a tabela e audita uma vez por claim', async (t) => {
@@ -834,57 +500,6 @@ test('classificação antes da deduplicação vincula na operação correta e n�
   assert.equal(lista[0].transportadora, 'J&T Express')
 })
 
-test('classificação manual e recheck Groq corrigem o mesmo envio vinculado sem trocar seu id', async (t) => {
-  const { api, admin, db } = await iniciar(t)
-  const id = crypto.randomUUID()
-  await api(fotos, admin, { id, foto, perfil: 'divine' })
-  const parcial = await api(envios, admin, { ...dados, id, nf: '' })
-  assert.equal(parcial.body.status, 'registrado')
-  assert.equal((await api(envios, admin)).body[0].perfil, 'nb')
-  const leitura = { ...dados, transportadora: 'Total Express' }
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
-  )
-  const r = await api(ler, admin, { id, automatico: true })
-  assert.equal(r.body.status, 'registrado')
-  const lista = (await api(envios, admin)).body
-  assert.equal(lista.length, 1)
-  assert.equal(lista[0].id, parcial.body.id)
-  assert.equal(lista[0].perfil, 'divine')
-  assert.equal(lista[0].transportadora, 'Total Express')
-  const historico = await db.query(
-    'SELECT origem,perfil_corrigido FROM correcoes_perfil WHERE foto_id=$1 ORDER BY id',
-    [id]
-  )
-  assert.deepEqual(historico.rows, [
-    { origem: 'manual', perfil_corrigido: 'nb' },
-    { origem: 'groq', perfil_corrigido: 'divine' }
-  ])
-})
-
-test('classificação Groq não expõe dados da operação corrigida nem conclui com transportadora ausente', async (t) => {
-  const { api, admin, db } = await iniciar(t)
-  await api(usuarios, admin, usuario)
-  const token = (await api(login, null, usuario)).token
-  const id = crypto.randomUUID()
-  await api(fotos, token, { id, foto })
-  let leitura = { ...dados, transportadora: 'Total Express' }
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
-  )
-  const resposta = await api(ler, token, { id, automatico: true })
-  assert.equal(resposta.body.indisponivel, true)
-  assert.equal(resposta.body.campos, undefined)
-  assert.equal((await api(fotos, token, null, { id })).code, 404)
-  assert.equal((await api(envios, token)).body.length, 0)
-  const copia = crypto.randomUUID()
-  await api(fotos, admin, { id: copia, foto, perfil: 'divine' })
-  leitura = { ...dados, transportadora: null }
-  assert.equal((await api(ler, admin, { id: copia, automatico: true })).body.status, 'revisao')
-  const parcial = (await db.query('SELECT perfil,envio_id FROM fotos WHERE id=$1', [copia])).rows[0]
-  assert.deepEqual(parcial, { perfil: 'divine', envio_id: null })
-})
-
 test('classificação manual conserva os anexos de um envio incompleto compartilhado e permite revisar sem transportadora', async (t) => {
   const { api, admin, db } = await iniciar(t)
   const ids = [crypto.randomUUID(), crypto.randomUUID()]
@@ -908,61 +523,6 @@ test('classificação manual conserva os anexos de um envio incompleto compartil
   assert.equal((await db.query('SELECT perfil FROM fotos WHERE id=$1', [id])).rows[0].perfil, 'nb')
 })
 
-test('Muza grava os prazos padrão, personalizados e inválidos e só permite uma nova reserva', async (t) => {
-  const { db, salvar, pegar, chamar, api, admin } = await filaMuza(t)
-  for (const [config, prazos] of [
-    [null, [120, 180, 3]],
-    [
-      ['150', '200', '12'],
-      [150, 200, 12]
-    ],
-    [
-      ['0', '1.5', '31'],
-      [120, 180, 3]
-    ],
-    [
-      ['241', '211', ''],
-      [120, 180, 3]
-    ]
-  ]) {
-    if (config) {
-      process.env.MUZA_JANELA_SEGUNDOS = config[0]
-      process.env.MUZA_CLAIM_SEGUNDOS = config[1]
-      process.env.MUZA_REIVINDICACAO_SEGUNDOS = config[2]
-    }
-    const [janela, lease, tolerancia] = prazos
-    const id = await salvar()
-    const tempos = async () =>
-      (
-        await db.query(
-          `SELECT extract(epoch FROM muza_ate-criado_em)::int AS janela,
-       extract(epoch FROM claim_ate-muza_reivindicada_em)::int AS lease,
-       extract(epoch FROM muza_ate-claim_ate)::int AS tolerancia
-       FROM fotos WHERE id=$1`,
-          [id]
-        )
-      ).rows[0]
-    assert.equal((await tempos()).janela, janela)
-    const primeira = await pegar()
-    assert.equal(primeira.foto.id, id)
-    assert.equal((await tempos()).lease, lease)
-    assert.equal((await tempos()).tolerancia, tolerancia)
-    await db.query(
-      `UPDATE fotos SET claim_ate=now()-interval '1 second',
-      muza_ate=now()+interval '1 second' WHERE id=$1`,
-      [id]
-    )
-    assert.equal((await api(ler, admin, { id, acompanhar: true })).code, 202)
-    assert.equal((await chamar('imagem', null, primeira.claim, id)).code, 409)
-    const segunda = await pegar()
-    assert.equal(segunda.foto.id, id)
-    assert.equal((await tempos()).lease, lease)
-    assert.equal((await tempos()).tolerancia, 0)
-    await db.query('UPDATE fotos SET claim_ate=now(),muza_ate=now() WHERE id=$1', [id])
-    assert.equal((await pegar()).foto, null)
-  }
-})
-
 async function portaAnalise(t) {
   const contexto = await iniciar(t)
   const chave = 'chave-ficticia-analise'
@@ -982,6 +542,7 @@ test('Muza análise exige MUZA_API_KEY própria e fica desativada sem configura�
   assert.equal(lista.headers['Cache-Control'], 'private, no-store')
   assert.equal((await chamar({ id: crypto.randomUUID(), campos: dados })).code, 404)
   delete process.env.MUZA_API_KEY
+  delete process.env.AGENTE_API_KEY
   assert.equal((await chamar(null)).code, 404)
 })
 
@@ -1039,7 +600,7 @@ test('Muza análise preenche só campos vazios e preserva correção manual', as
   const { api, admin, db, chamar } = await portaAnalise(t)
   const pendente = crypto.randomUUID()
   await api(fotos, admin, { id: pendente, foto, perfil: 'nb' })
-  const primeira = await chamar({ id: pendente, campos: dados })
+  const primeira = await chamar({ id: pendente, campos: { ...dados, codigo_rastreio: null } })
   assert.equal(primeira.code, 200)
   assert.equal(primeira.body.status, 'revisao')
   assert.equal(primeira.body.envio_id, null)
@@ -1067,7 +628,7 @@ test('Muza análise preenche só campos vazios e preserva correção manual', as
 
   const repetida = await chamar({
     id: pendente,
-    campos: { ...dados, pedido: '999', nf: '888', cliente: 'Outro Nome', transportadora: 'Total Express' }
+    campos: { ...dados, codigo_rastreio: null, pedido: '999', nf: '888', cliente: 'Outro Nome', transportadora: 'Total Express' }
   })
   assert.equal(repetida.code, 200)
   assert.equal(repetida.body.alterado, true)
@@ -1230,4 +791,67 @@ test('Muza análise classifica a operação pela transportadora e audita a corre
     (await db.query('SELECT perfil_origem,perfil_corrigido,transportadora,origem FROM correcoes_perfil WHERE foto_id=$1', [id])).rows,
     [{ perfil_origem: 'divine', perfil_corrigido: 'nb', transportadora: 'J&T Express', origem: 'muza' }]
   )
+})
+
+test('foto aguarda sem chamadas externas, agente baixa JPEG e registra com dados parciais', async (t) => {
+  const { api, admin, chamar, db } = await portaAnalise(t)
+  const rede = t.mock.method(globalThis, 'fetch', async () => assert.fail('Chamada externa'))
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto, perfil: 'divine' })
+  assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
+  assert.equal(rede.mock.callCount(), 0)
+  const lista = await chamar(null, { imagem: 'nao' })
+  assert.equal(lista.body[0].imagem, undefined)
+  assert.equal(lista.body[0].tentativas, 0)
+  process.env.AGENTE_API_KEY = 'agente-teste'
+  const agente = { authorization: 'Bearer agente-teste' }
+  const parcial = await chamar({ id, campos: { codigo_rastreio: 'abc', pedido: '001' } })
+  assert.equal(parcial.body.status, 'revisao')
+  const r = await chamar({ id, campos: { transportadora: 'J&T' } }, {}, agente)
+  assert.equal(r.body.status, 'registrado')
+  assert.ok(r.body.envio_id)
+  assert.equal(r.body.codigo_rastreio, 'ABC')
+  assert.equal(r.body.campos.nf, null)
+  assert.equal(r.body.campos.pedido, '001')
+  assert.equal(r.body.perfil, 'nb')
+  const jpeg = await chamar(null, { id, imagem: 'jpeg' }, agente)
+  assert.equal(jpeg.headers['Content-Type'], 'image/jpeg')
+  assert.equal(jpeg.body.toString('base64'), '/9j/AA==')
+  const vazios = await chamar({ id, modo: 'vazios', campos: { pedido: '002', nf: '03' } })
+  assert.equal(vazios.body.campos.pedido, '001')
+  assert.equal(vazios.body.campos.nf, '03')
+  assert.equal((await chamar({ id, campos: { codigo_rastreio: 'OUTRO' } })).code, 409)
+  assert.equal((await db.query('SELECT colaborador FROM envios')).rows[0].colaborador, chefe.login)
+})
+
+test('vínculo repetido preserva envio manual e separa operações', async (t) => {
+  const { api, admin, chamar } = await portaAnalise(t)
+  const manual = await api(envios, admin, { ...dados, nf: '' })
+  for (const transportadora of ['J&T', 'Total Express']) {
+    const id = crypto.randomUUID()
+    await api(fotos, admin, { id, foto })
+    const leitura = { id, campos: { ...dados, pedido: '888', transportadora } }
+    const r = await chamar(leitura)
+    if (transportadora === 'J&T') {
+      assert.equal(r.body.envio_id, manual.body.id)
+      assert.equal(r.body.campos.pedido, dados.pedido)
+      assert.equal((await chamar(leitura)).body.alterado, false)
+    } else {
+      assert.equal(r.body.envio_id, null)
+      assert.equal(r.body.status, 'revisao')
+    }
+  }
+  const registros = (await api(envios, admin)).body
+  assert.equal(registros.length, 1)
+  assert.equal(registros[0].origem, 'manual')
+  assert.equal(registros[0].nf, dados.nf)
+})
+
+test('devolução mantém a foto disponível mesmo após expiração da antiga janela', async (t) => {
+  const { salvar, pegar, chamar, db } = await filaMuza(t)
+  const id = await salvar()
+  const { claim } = await pegar()
+  assert.equal((await chamar('devolver', { id }, claim)).body.status, 'pendente')
+  await db.query("UPDATE fotos SET muza_ate=now()-interval '1 day' WHERE id=$1", [id])
+  assert.equal((await pegar()).foto.id, id)
 })

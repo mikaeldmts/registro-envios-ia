@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { banco, prepararTabela, transacao } from '../../../lib/banco.js'
 import { camposLidos, uuid } from '../../../lib/fotos.js'
-import { ativa, autorizar, prazosClaim, resumo } from '../../../lib/prioridade.js'
-import { agendarReserva, concluir } from '../../../lib/leitura.js'
+import { ativa, autorizar, prazoClaim, resumo } from '../../../lib/prioridade.js'
+import { concluir } from '../../../lib/leitura.js'
 
 export const config = { maxDuration: 300, api: { bodyParser: { sizeLimit: '16kb' } } }
 const metodos = new Map([
@@ -14,11 +14,11 @@ const metodos = new Map([
 ])
 const metadados = 'f.id,f.perfil,f.criado_em,f.status,f.tentativas,f.origem'
 const disponivel = `f.status='pendente' AND f.envio_id IS NULL AND NOT f.revisao
-  AND f.muza_ate>now() AND (f.claim_ate IS NULL OR f.claim_ate<=now())`
+  AND (f.claim_ate IS NULL OR f.claim_ate<=now())`
 const reservado = `id=$1 AND claim_hash=$2 AND claim_ate>clock_timestamp() AND status='pendente'`
 
 async function reivindicar(db, res) {
-  const { lease, tolerancia } = prazosClaim()
+  const lease = prazoClaim()
   const claim = randomBytes(32).toString('hex')
   const { rows } = await db.query(
     `WITH proxima AS (
@@ -26,15 +26,14 @@ async function reivindicar(db, res) {
        ORDER BY f.criado_em,f.id LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      UPDATE fotos f SET claim_hash=$1,claim_ate=now()+$2::int*interval '1 second',
-       muza_ate=now()+($2::int+CASE WHEN f.tentativas=0 THEN $3::int ELSE 0 END)*interval '1 second',
+       muza_ate=NULL,
        muza_reivindicada_em=now(),inicio=now(),tentativas=f.tentativas+1,origem='muza',
        muza_falhou_em=CASE WHEN f.claim_ate IS NOT NULL THEN now() ELSE f.muza_falhou_em END
      FROM proxima WHERE f.id=proxima.id RETURNING ${metadados},f.claim_ate`,
-    [resumo(claim), lease, tolerancia]
+    [resumo(claim), lease]
   )
   const foto = rows[0]
   if (!foto) return res.json({ foto: null })
-  agendarReserva(db, foto.id, foto.perfil, lease + (foto.tentativas === 1 ? tolerancia : 0))
   return res.json({ foto, claim })
 }
 
@@ -61,13 +60,12 @@ async function atender(req, res, db, acao) {
   }
   if (acao === 'devolver') {
     const { rows } = await db.query(
-      `UPDATE fotos SET claim_hash=NULL,claim_ate=NULL,muza_ate=now(),muza_falhou_em=now(),
-       ultimo_erro='Muza devolveu a foto. Aguardando leitura de reserva.'
+      `UPDATE fotos SET claim_hash=NULL,claim_ate=NULL,muza_ate=NULL,muza_falhou_em=now(),
+       ultimo_erro='Muza devolveu a foto. Aguardando nova análise.'
        WHERE ${reservado} RETURNING perfil`,
       params
     )
     if (!rows.length) return recusar()
-    agendarReserva(db, id, rows[0].perfil, 0)
     return res.json({ status: 'pendente' })
   }
 
