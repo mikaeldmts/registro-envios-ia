@@ -152,6 +152,7 @@ export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
       <Folha
         key={data + perfil}
         podeExcluir={podeExcluir}
+        contador
         aoExcluir={(ids) => {
           versao.current++
           listar((linhas) => linhas.filter((i) => !ids.has(i.foto_id || i.id)))

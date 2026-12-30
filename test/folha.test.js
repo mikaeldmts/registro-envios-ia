@@ -50,6 +50,28 @@ test('clique na linha pendente abre a foto e acompanha a revisão e a conclusão
   assert.equal(modal.open, true)
 })
 
+test('contador no topo soma total, concluídos e pendentes e acompanha novas linhas', async (t) => {
+  const { root, document, Folha } = await montar(t)
+  const item = { foto_id: crypto.randomUUID(), hora: new Date() }
+  const render = (statuses) =>
+    act(() =>
+      root.render(
+        React.createElement(Folha, {
+          contador: true,
+          lista: statuses.map((status) => ({ ...item, foto_id: crypto.randomUUID(), status }))
+        })
+      )
+    )
+  const texto = () => document.querySelector('.contador').textContent
+  await render(['registrado', 'pendente', 'revisao'])
+  assert.equal(texto(), 'Total: 3 · Concluídos: 1 · Pendentes: 2')
+  assert.equal(document.querySelector('.contador').previousElementSibling, null)
+  await render(['registrado', 'registrado', 'erro', 'processando'])
+  assert.equal(texto(), 'Total: 4 · Concluídos: 2 · Pendentes: 2')
+  await render([])
+  assert.equal(texto(), 'Total: 0 · Concluídos: 0 · Pendentes: 0')
+})
+
 test('sem permissão não há seleção nem ação de excluir', async (t) => {
   const { root, document, Folha } = await montar(t)
   const lista = [{ foto_id: crypto.randomUUID(), hora: new Date(), status: 'pendente' }]

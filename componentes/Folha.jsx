@@ -1,12 +1,13 @@
 import React, { useRef, useState } from 'react'
 import { perfis } from '../lib/campos.js'
 import { api, elegivel, fuso } from '../lib/cliente.js'
+import { contagemRegistros } from '../lib/impressao.js'
 
 const hora = (data) => new Date(data).toLocaleTimeString('pt-BR', { timeZone: fuso, timeStyle: 'short' })
 const chave = (i) => i.foto_id || i.id
 const estados = { registrado: 'Concluído', revisao: 'Revisão', erro: 'Revisão' }
 
-export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir }) {
+export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir, contador = false }) {
   const modal = useRef(null)
   const [aberta, abrir] = useState(null)
   const [zoom, ampliar] = useState(false)
@@ -61,6 +62,14 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
         </div>
       )}
       {erro && <p role="alert">{erro}</p>}
+      {contador && (
+        <p className="contador" role="status">
+          {(() => {
+            const c = contagemRegistros(lista)
+            return `Total: ${c.total} · Concluídos: ${c.concluidos} · Pendentes: ${c.pendentes}`
+          })()}
+        </p>
+      )}
       <table>
         <caption>Registro de envios pela transportadora</caption>
         <thead>
