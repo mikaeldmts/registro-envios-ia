@@ -9,11 +9,13 @@ export default rota(async (req, res, db, user) => {
   const perfil = escopo(user)
   const leitura = await chamarGroq(db, id, perfil, automatico === true, acompanhar === true)
   if (leitura) {
+    if (perfil && leitura.perfil && leitura.perfil !== perfil)
+      return res.json({ indisponivel: true, motivo: 'Foto encaminhada para outra operação.' })
     const { http, ...resultado } = leitura
     return res.status(http || 200).json(resultado)
   }
   const { rows } = await db.query(
-    `SELECT status,muza_ate,origem,campos,revisao,ultimo_erro,inicio>now()-interval '2 minutes' AS recente
+    `SELECT perfil,status,muza_ate,origem,campos,revisao,ultimo_erro,inicio>now()-interval '2 minutes' AS recente
      FROM fotos WHERE id=$1 AND ($2::text IS NULL OR perfil=$2)`,
     [id, perfil]
   )
@@ -23,9 +25,11 @@ export default rota(async (req, res, db, user) => {
   if (acompanhar && foto)
     return res.json({
       status: foto.revisao ? 'revisao' : foto.status === 'processando' ? 'erro' : foto.status,
+      perfil: foto.perfil,
       campos: foto.campos,
       motivo: foto.ultimo_erro,
       origem: foto.origem
     })
+  if (acompanhar) return res.json({ indisponivel: true, motivo: 'Foto fora desta operação ou excluída.' })
   return res.json({ ignorada: true })
 })

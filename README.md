@@ -75,6 +75,14 @@ Exemplo fictício de leitura parcial. Enviar identificadores como texto para pre
 
 A auditoria usa `origem` (muza, groq ou manual) e `concluida_em` em fotos e envios. A foto mantém o contador de tentativas, o início da última leitura e os horários da última reivindicação e falha da Muza. Um envio completo já existente preserva sua autoria e origem ao receber outra foto.
 
+## Operação pela transportadora
+
+O perfil recebido no upload é uma indicação inicial. A Muza deve identificar a transportadora pela imagem, mesmo que o perfil sugira outro layout. Envie `J&T Express` para NB e `Total Express` para Divine Pro. Se houver dúvida, envie `null` ou inclua `transportadora` em `incertos`. A Groq e a conferência manual com foto seguem a mesma regra. Outras transportadoras, campos ausentes ou incertos preservam a operação e exigem revisão, mesmo com rastreio conhecido.
+
+A classificação ocorre antes do vínculo pelo rastreio. O sistema reutiliza o envio da operação corrigida. Um rastreio já usado em outra operação mantém a foto para revisão sem alterar aquele envio. Quando a própria foto já está vinculada a um envio incompleto, a correção preserva o identificador do envio e move os anexos desse envio juntos. O perfil anterior perde acesso. Fotos antigas sem perfil continuam restritas ao admin.
+
+A tabela `correcoes_perfil` registra o identificador da foto, perfis anterior e corrigido, transportadora, leitor (muza, groq ou manual) e data da mudança. O histórico é removido junto com a foto. Não há reclassificação em massa na migração.
+
 ## Rotação de chaves da Groq
 
 Configure de uma a seis chaves no servidor, sem prefixo `NEXT_PUBLIC_`. Cada leitura começa na primeira chave disponível, na ordem da tabela. Variáveis ausentes, vazias, repetidas ou com marcadores como `placeholder`, `sua_chave_aqui` ou `gsk_xxxxx` são ignoradas.
@@ -95,7 +103,7 @@ A sessão usa token aleatório de 256 bits, com HMAC no banco, validade de 12 ho
 
 ## Operação
 
-- **Processar um** salva a foto, faz a leitura e aguarda confirmação. Confira especialmente o pedido manuscrito. Outra leitura preenche campos vazios e deixa a foto anterior no histórico. Cancelar a conferência mantém a foto salva. Também é possível preencher sem foto. Rastreio e transportadora são obrigatórios, pedido e NF são opcionais na confirmação manual. Códigos aceitam até 80 caracteres, letras sem acento, números, ponto, barra, hífen e sublinhado.
+- **Processar um** salva a foto, faz a leitura e aguarda confirmação. Confira especialmente o pedido manuscrito. Outra leitura preenche campos vazios e deixa a foto anterior no histórico. Cancelar a conferência mantém a foto salva. Também é possível preencher sem foto. O rastreio é obrigatório. Sem foto, a transportadora também é obrigatória. Pedido e NF são opcionais na confirmação manual. Códigos aceitam até 80 caracteres, letras sem acento, números, ponto, barra, hífen e sublinhado.
 - **Processar em lote** mantém a câmera aberta quando disponível. Se o navegador bloquear a câmera, use o seletor. O contador distingue capturas de fotos salvas. Encerre o lote para acompanhar o resumo. Aguarde os uploads e reenvie os que falharem antes de sair. Cada captura tem identificador próprio para repetir o envio com segurança.
 - **Flash no lote** alterna entre desligado, automático (só no escuro) e lanterna contínua. O botão só aparece em câmeras compatíveis e pode ficar indisponível no iPhone com Safari.
 - **Registros do dia** usa o dia de chegada da foto ao banco em America/Fortaleza. Envios sem foto usam a data de registro. Toque para consultar, ampliar ou resolver pendências. A tabela mostra uma linha por foto com o login de quem fotografou. Amarelo indica pendência, verde indica conclusão e salmão indica revisão. A fila atualiza a tabela no lote e a consulta diária é renovada a cada quatro segundos.

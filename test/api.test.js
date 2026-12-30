@@ -19,7 +19,7 @@ const dados = {
   codigo_rastreio: 'ab01',
   pedido: '001',
   nf: '02',
-  transportadora: 'Correios'
+  transportadora: 'J&T Express'
 }
 const chefe = { login: 'dono', senha: 'senha admin' }
 const usuario = { perfil: 'nb', login: 'bia', senha: 'senha fictícia' }
@@ -258,7 +258,7 @@ test('leitura concorrente não sobrescreve correção manual e leitura parcial v
   assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
   fim.resolve()
   assert.ok((await primeira).body.ignorada)
-  leitura = { codigo_rastreio: dados.codigo_rastreio }
+  leitura = { codigo_rastreio: dados.codigo_rastreio, transportadora: dados.transportadora }
   const copia = crypto.randomUUID()
   await api(fotos, admin, { id: copia, foto })
   assert.equal((await api(ler, admin, { id: copia, automatico: true })).body.status, 'registrado')
@@ -293,17 +293,21 @@ test('perfis isolam consultas, fotos, correções e recheck inclusive por rastre
   assert.equal((await api(fotos, a, null, { id: outro })).code, 404)
   assert.equal((await api(fotos, admin, null, { id: outro })).code, 200)
   assert.ok((await api(ler, a, { id: outro, automatico: true })).body.ignorada)
-  assert.equal((await api(envios, a, { id: outro, ...dados })).code, 409)
+  assert.equal((await api(envios, a, { id: outro, ...dados, transportadora: 'Total Express' })).code, 409)
   assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
   assert.equal((await lista(a))[0].colaborador, usuario.login)
   assert.equal((await api(envios, b)).body.length, 0)
-  assert.equal((await api(envios, b, { id: outro, ...dados })).code, 409)
+  assert.equal((await api(envios, b, { id: outro, ...dados, transportadora: 'Total Express' })).code, 409)
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ choices: [{ message: { content: '{"codigo_rastreio":"ab01"}' } }] })
   )
   assert.equal((await api(ler, b, { id: outro, automatico: true })).body.status, 'revisao')
   assert.equal((await lista(b))[0].cliente, null)
-  assert.equal((await api(envios, b, { id: outro, ...dados, codigo_rastreio: 'outro' })).code, 201)
+  assert.equal(
+    (await api(envios, b, { id: outro, ...dados, transportadora: 'Total Express', codigo_rastreio: 'outro' }))
+      .code,
+    201
+  )
   assert.equal((await api(envios, admin)).body.length, 2)
   await db.query('UPDATE fotos SET perfil=NULL WHERE id=$1', [id])
   await db.query("UPDATE envios SET perfil=NULL WHERE codigo_rastreio='AB01'")
@@ -658,7 +662,7 @@ test('Muza conclui com auditoria, preserva duplicidade, rejeita replay e separa 
     const id = await salvar(perfil)
     const { claim } = await pegar()
     assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
-    const r = await enviar(id, claim)
+    const r = await enviar(id, claim, perfil === 'nb' ? dados : { ...dados, transportadora: 'Total Express' })
     assert.equal(r.code, 200)
     assert.equal(r.body.status, perfil === 'nb' ? 'registrado' : 'revisao')
     assert.equal((await enviar(id, claim)).code, 409)
@@ -731,4 +735,167 @@ test('Muza sem claim dispara Groq no servidor depois da janela, sem navegador', 
   assert.deepEqual(indices, [0])
   assert.equal((await api(envios, admin)).body[0].origem, 'groq')
   assert.equal((await pegar()).foto, null)
+})
+
+test('classificação Muza corrige os dois sentidos, separa a tabela e audita uma vez por claim', async (t) => {
+  const { api, admin, db, salvar, pegar, enviar } = await filaMuza(t)
+  const tokens = {}
+  for (const perfil of ['nb', 'divine']) {
+    const conta = { ...usuario, login: 'teste-' + perfil, perfil }
+    await api(usuarios, admin, conta)
+    tokens[perfil] = (await api(login, null, conta)).token
+  }
+  for (const [origem, destino, nome, esperado] of [
+    ['divine', 'nb', 'J&T', 'J&T Express'],
+    ['nb', 'divine', 'Total Express', 'Total Express']
+  ]) {
+    const id = await salvar(origem)
+    const { claim } = await pegar()
+    const campos = { ...dados, codigo_rastreio: destino, transportadora: nome }
+    assert.equal((await enviar(id, claim, campos)).body.status, 'registrado')
+    assert.equal((await enviar(id, claim, campos)).code, 409)
+    const { dia, perfil, envio_id } = (
+      await db.query('SELECT dia::text,perfil,envio_id FROM fotos WHERE id=$1', [id])
+    ).rows[0]
+    assert.equal(perfil, destino)
+    const lista = async (token) =>
+      (await api(envios, token, null, { dia })).body.filter((r) => r.foto_id === id)
+    assert.deepEqual(await lista(tokens[origem]), [])
+    const [linha] = await lista(tokens[destino])
+    assert.equal(linha.id, envio_id)
+    assert.equal(linha.perfil, destino)
+    assert.equal(linha.transportadora, esperado)
+    assert.equal(linha.status, 'registrado')
+    assert.equal((await api(fotos, tokens[origem], null, { id })).code, 404)
+    assert.equal((await api(fotos, tokens[destino], null, { id })).code, 200)
+    const historico = await db.query(
+      'SELECT perfil_origem,perfil_corrigido,transportadora,origem FROM correcoes_perfil WHERE foto_id=$1',
+      [id]
+    )
+    assert.deepEqual(historico.rows, [
+      { perfil_origem: origem, perfil_corrigido: destino, transportadora: esperado, origem: 'muza' }
+    ])
+  }
+})
+
+test('classificação incerta, ausente ou desconhecida mantém o perfil e exige revisão mesmo com rastreio conhecido', async (t) => {
+  const { api, admin, db, salvar, pegar, chamar } = await filaMuza(t)
+  await api(envios, admin, dados)
+  for (const valor of [null, 'Outra', 'Correios', 'Não identificada', 'Total Express']) {
+    const id = await salvar('nb')
+    const { claim } = await pegar()
+    const r = await chamar(
+      'leitura',
+      {
+        id,
+        campos: { ...dados, transportadora: valor },
+        incertos: valor === 'Total Express' ? ['transportadora'] : []
+      },
+      claim
+    )
+    assert.equal(r.body.status, 'revisao')
+    const linha = (await db.query('SELECT perfil,envio_id,campos FROM fotos WHERE id=$1', [id])).rows[0]
+    assert.equal(linha.perfil, 'nb')
+    assert.equal(linha.envio_id, null)
+    assert.equal(linha.campos.pedido, dados.pedido)
+  }
+  assert.equal((await db.query('SELECT * FROM correcoes_perfil')).rows.length, 0)
+  assert.equal((await api(envios, admin)).body.length, 1)
+})
+
+test('classificação antes da deduplicação vincula na operação correta e não move rastreio de outra operação', async (t) => {
+  const { api, admin, db, salvar, pegar, enviar } = await filaMuza(t)
+  const primeiro = (await api(envios, admin, dados)).body
+  const copia = await salvar('divine')
+  assert.equal((await enviar(copia, (await pegar()).claim)).body.status, 'registrado')
+  const outra = await salvar('nb')
+  const conflito = await enviar(outra, (await pegar()).claim, { ...dados, transportadora: 'Total Express' })
+  assert.equal(conflito.body.status, 'revisao')
+  const linhas = (await db.query('SELECT id,perfil,envio_id FROM fotos')).rows
+  assert.deepEqual(
+    linhas.find((f) => f.id === copia),
+    { id: copia, perfil: 'nb', envio_id: primeiro.id }
+  )
+  assert.deepEqual(
+    linhas.find((f) => f.id === outra),
+    { id: outra, perfil: 'divine', envio_id: null }
+  )
+  const lista = (await api(envios, admin)).body
+  assert.equal(lista.length, 1)
+  assert.equal(lista[0].perfil, 'nb')
+  assert.equal(lista[0].transportadora, 'J&T Express')
+})
+
+test('classificação manual e recheck Groq corrigem o mesmo envio vinculado sem trocar seu id', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto, perfil: 'divine' })
+  const parcial = await api(envios, admin, { ...dados, id, nf: '' })
+  assert.equal(parcial.body.status, 'revisao')
+  assert.equal((await api(envios, admin)).body[0].perfil, 'nb')
+  const leitura = { ...dados, transportadora: 'Total Express' }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
+  )
+  const r = await api(ler, admin, { id, automatico: true })
+  assert.equal(r.body.status, 'registrado')
+  const lista = (await api(envios, admin)).body
+  assert.equal(lista.length, 1)
+  assert.equal(lista[0].id, parcial.body.id)
+  assert.equal(lista[0].perfil, 'divine')
+  assert.equal(lista[0].transportadora, 'Total Express')
+  const historico = await db.query(
+    'SELECT origem,perfil_corrigido FROM correcoes_perfil WHERE foto_id=$1 ORDER BY id',
+    [id]
+  )
+  assert.deepEqual(historico.rows, [
+    { origem: 'manual', perfil_corrigido: 'nb' },
+    { origem: 'groq', perfil_corrigido: 'divine' }
+  ])
+})
+
+test('classificação Groq não expõe dados da operação corrigida nem conclui com transportadora ausente', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  await api(usuarios, admin, usuario)
+  const token = (await api(login, null, usuario)).token
+  const id = crypto.randomUUID()
+  await api(fotos, token, { id, foto })
+  let leitura = { ...dados, transportadora: 'Total Express' }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(leitura) } }] })
+  )
+  const resposta = await api(ler, token, { id, automatico: true })
+  assert.equal(resposta.body.indisponivel, true)
+  assert.equal(resposta.body.campos, undefined)
+  assert.equal((await api(fotos, token, null, { id })).code, 404)
+  assert.equal((await api(envios, token)).body.length, 0)
+  const copia = crypto.randomUUID()
+  await api(fotos, admin, { id: copia, foto, perfil: 'divine' })
+  leitura = { ...dados, transportadora: null }
+  assert.equal((await api(ler, admin, { id: copia, automatico: true })).body.status, 'revisao')
+  const parcial = (await db.query('SELECT perfil,envio_id FROM fotos WHERE id=$1', [copia])).rows[0]
+  assert.deepEqual(parcial, { perfil: 'divine', envio_id: null })
+})
+
+test('classificação manual conserva os anexos de um envio incompleto compartilhado e permite revisar sem transportadora', async (t) => {
+  const { api, admin, db } = await iniciar(t)
+  const ids = [crypto.randomUUID(), crypto.randomUUID()]
+  for (const id of ids) {
+    await api(fotos, admin, { id, foto })
+    assert.equal((await api(envios, admin, { id, ...dados, nf: '' })).body.status, 'revisao')
+  }
+  const [envio] = (await api(envios, admin)).body
+  const r = await api(envios, admin, { id: ids[0], ...dados, transportadora: 'Total Express' })
+  assert.equal(r.body.id, envio.id)
+  assert.equal(r.body.status, 'registrado')
+  const anexos = await db.query('SELECT perfil,envio_id FROM fotos')
+  assert.deepEqual(
+    anexos.rows,
+    ids.map(() => ({ perfil: 'divine', envio_id: envio.id }))
+  )
+  assert.equal((await db.query('SELECT * FROM correcoes_perfil')).rows.length, 2)
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto })
+  assert.equal((await api(envios, admin, { id, ...dados, transportadora: '' })).body.status, 'revisao')
+  assert.equal((await db.query('SELECT perfil FROM fotos WHERE id=$1', [id])).rows[0].perfil, 'nb')
 })

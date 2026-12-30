@@ -76,7 +76,13 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
   }
 
   function enviar({ id, foto }) {
-    filaLote.enviar(id, foto, (patch) =>
+    filaLote.enviar(id, foto, (patch) => {
+      if (patch.indisponivel) {
+        mostrar((ultima) => (ultima?.id === id ? null : ultima))
+        listar((lista) => lista.filter((i) => i.id !== id))
+        avisar(patch.motivo)
+        return
+      }
       listar((lista) =>
         lista.map((i) =>
           i.id === id
@@ -96,7 +102,7 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
             : i
         )
       )
-    )
+    })
   }
   async function capturar(file) {
     avisar('')

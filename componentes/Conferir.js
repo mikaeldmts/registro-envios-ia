@@ -69,6 +69,11 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
   const [sucesso, confirmar] = useState('')
   const [aguardando, acompanharFoto] = useState(null)
   function preencher(r) {
+    if (r.indisponivel) {
+      limpar()
+      confirmar(r.motivo)
+      return
+    }
     definir((prev) => ({
       ...prev,
       ...Object.fromEntries(Object.entries(r.campos || {}).map(([k, v]) => [k, prev[k] || v]))
@@ -139,9 +144,24 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
     avisar('')
     try {
       const { codigo_rastreio, pedido, nf, transportadora, cliente, volume } = dados
-      await api('envios', { id, perfil, codigo_rastreio, pedido, nf, transportadora, cliente, volume })
+      const salvo = await api('envios', {
+        id,
+        perfil,
+        codigo_rastreio,
+        pedido,
+        nf,
+        transportadora,
+        cliente,
+        volume
+      })
       limpar()
-      confirmar('Envio registrado. Um rastreio repetido usa o envio existente.')
+      confirmar(
+        salvo.encaminhada
+          ? 'Foto encaminhada para outra operação.'
+          : salvo.status === 'revisao'
+            ? 'Foto salva para revisão.'
+            : 'Envio registrado. Um rastreio repetido usa o envio existente.'
+      )
       voltar?.()
     } catch (e) {
       avisar(e.message)
@@ -241,7 +261,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
               </label>
               <label>
                 Transportadora
-                <select required disabled={!!item?.envio_id} {...campo('transportadora')}>
+                <select required={!id} {...campo('transportadora')}>
                   <option value="">Selecione</option>
                   {transportadoras.map((t) => (
                     <option key={t}>{t}</option>
