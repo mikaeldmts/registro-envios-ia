@@ -143,8 +143,11 @@ test('captura persistida antes da IA, erros, recheck, duplicidade e dia local', 
   assert.equal((await api(fotos, admin, null, { id })).body.length, 4)
   status = 200
   leitura = { ...dados, nf: null }
-  assert.equal((await processar()).body.status, 'revisao')
+  assert.equal((await processar()).body.status, 'registrado')
   assert.equal((await consultar()).campos.nf, null)
+  const parcial = (await api(envios, admin)).body[0]
+  assert.equal(parcial.nf, null)
+  assert.equal(parcial.pedido, dados.pedido)
   leitura = dados
   assert.equal((await processar()).body.status, 'registrado')
   assert.ok((await processar()).body.ignorada)
@@ -342,8 +345,9 @@ test('foto pendente antes da IA, instruções por operação, nome sem endereço
     const processar = () => api(ler, admin, { id, automatico: true, perfil: 'ignorado' })
     await processar()
     const parcial = await consultar()
-    assert.equal(parcial.status, 'revisao')
+    assert.equal(parcial.status, 'registrado')
     assert.equal(parcial.pedido, '001')
+    assert.equal(parcial.volume, null)
     assert.equal(parcial.cliente, 'Nome Fictício')
     assert.doesNotMatch(JSON.stringify(parcial), /Rua Exemplo|telefone/)
     leitura.volume = '1/2'
@@ -692,7 +696,7 @@ test('Muza envia leitura incerta ou individual para revisão e preserva correç�
     { id, campos: { ...dados, pedido: '12?', cliente: 'Nome Exemplo, Rua Fictícia 5' }, incertos: ['nf'] },
     claim
   )
-  assert.equal(r.body.status, 'revisao')
+  assert.equal(r.body.status, 'registrado')
   const consulta = await api(ler, admin, { id, acompanhar: true })
   assert.equal(consulta.body.campos.pedido, null)
   assert.equal(consulta.body.campos.nf, null)
@@ -835,7 +839,7 @@ test('classificação manual e recheck Groq corrigem o mesmo envio vinculado sem
   const id = crypto.randomUUID()
   await api(fotos, admin, { id, foto, perfil: 'divine' })
   const parcial = await api(envios, admin, { ...dados, id, nf: '' })
-  assert.equal(parcial.body.status, 'revisao')
+  assert.equal(parcial.body.status, 'registrado')
   assert.equal((await api(envios, admin)).body[0].perfil, 'nb')
   const leitura = { ...dados, transportadora: 'Total Express' }
   t.mock.method(globalThis, 'fetch', async () =>
@@ -886,7 +890,7 @@ test('classificação manual conserva os anexos de um envio incompleto compartil
   const ids = [crypto.randomUUID(), crypto.randomUUID()]
   for (const id of ids) {
     await api(fotos, admin, { id, foto })
-    assert.equal((await api(envios, admin, { id, ...dados, nf: '' })).body.status, 'revisao')
+    assert.equal((await api(envios, admin, { id, ...dados, nf: '' })).body.status, 'registrado')
   }
   const [envio] = (await api(envios, admin)).body
   const r = await api(envios, admin, { id: ids[0], ...dados, transportadora: 'Total Express' })
@@ -993,7 +997,7 @@ test('Muza análise lista pendentes e revisão com imagem, sem concluídas ou re
   assert.equal((await api(envios, admin, { ...dados, id: completo, codigo_rastreio: 'COMPLETO01' })).code, 201)
   assert.equal(
     (await api(envios, admin, { ...dados, id: revisao, codigo_rastreio: 'REVISAO01', nf: '' })).body.status,
-    'revisao'
+    'registrado'
   )
   await db.query("UPDATE fotos SET status='processando',inicio=now() WHERE id=$1", [processando])
   await db.query("UPDATE fotos SET claim_hash='x',claim_ate=now()+interval '1 minute' WHERE id=$1", [reservada])
@@ -1015,8 +1019,8 @@ test('Muza análise lista pendentes e revisão com imagem, sem concluídas ou re
     transportadora: null
   })
   const itemRevisao = lista.body.find((item) => item.id === revisao)
-  assert.equal(itemRevisao.status, 'revisao')
-  assert.equal(itemRevisao.revisao, true)
+  assert.equal(itemRevisao.status, 'registrado')
+  assert.equal(itemRevisao.revisao, false)
   assert.equal(itemRevisao.envio_id !== null, true)
   assert.equal(itemRevisao.campos.pedido, dados.pedido)
   assert.equal(itemRevisao.campos.nf, null)
@@ -1066,9 +1070,14 @@ test('Muza análise preenche só campos vazios e preserva correção manual', as
     campos: { ...dados, pedido: '999', nf: '888', cliente: 'Outro Nome', transportadora: 'Total Express' }
   })
   assert.equal(repetida.code, 200)
-  assert.equal(repetida.body.alterado, false)
+  assert.equal(repetida.body.alterado, true)
   assert.deepEqual(repetida.body.preenchidos, [])
-  assert.deepEqual(repetida.body.campos, primeira.body.campos)
+  assert.deepEqual(repetida.body.corrigidos, ['pedido', 'nf', 'cliente', 'transportadora'])
+  assert.equal(repetida.body.campos.pedido, '999')
+  assert.equal(repetida.body.campos.nf, '888')
+  assert.equal(repetida.body.campos.cliente, 'Outro Nome')
+  assert.equal(repetida.body.campos.volume, dados.volume)
+  assert.equal(repetida.body.campos.transportadora, 'Total Express')
   assert.equal((await chamar({ id: pendente, campos: dados, incertos: ['nada'] })).code, 400)
 
   const manualFoto = crypto.randomUUID()
@@ -1092,7 +1101,7 @@ test('Muza análise preenche só campos vazios e preserva correção manual', as
   const revisao = crypto.randomUUID()
   await api(fotos, admin, { id: revisao, foto, perfil: 'nb' })
   const manual = await api(envios, admin, { ...dados, id: revisao, nf: '', volume: '' })
-  assert.equal(manual.body.status, 'revisao')
+  assert.equal(manual.body.status, 'registrado')
   const envioId = (await db.query('SELECT envio_id FROM fotos WHERE id=$1', [revisao])).rows[0].envio_id
   const leitura = await chamar({
     id: revisao,
@@ -1127,7 +1136,85 @@ test('Muza análise preenche só campos vazios e preserva correção manual', as
   assert.equal(linha.revisao, false)
   assert.equal(linha.origem, 'manual')
   assert.equal(linha.envio_id, envioId)
-  assert.equal((await chamar({ id: revisao, campos: dados })).code, 409)
+  const repetidaRevisao = await chamar({ id: revisao, campos: dados })
+  assert.equal(repetidaRevisao.code, 200)
+  assert.equal(repetidaRevisao.body.alterado, false)
+  assert.equal(repetidaRevisao.body.campos.pedido, dados.pedido)
+  assert.equal(repetidaRevisao.body.campos.nf, '55')
+})
+
+test('Muza análise lista qualquer estado com offset e corrige registro concluído sem sobrescrever correção manual', async (t) => {
+  const { api, admin, db, chamar } = await portaAnalise(t)
+  const [a, b, c] = Array.from({ length: 3 }, () => crypto.randomUUID())
+  for (const id of [a, b, c])
+    assert.equal((await api(fotos, admin, { id, foto, perfil: 'nb' })).code, 201)
+  const registro = await api(envios, admin, { ...dados, id: a, codigo_rastreio: 'TODOS01' })
+  assert.equal(registro.code, 201)
+  await db.query("UPDATE envios SET origem='groq' WHERE codigo_rastreio='TODOS01'")
+  await db.query("UPDATE fotos SET origem='groq' WHERE id=$1", [a])
+
+  const pendentes = await chamar(null)
+  assert.ok(!pendentes.body.some((item) => item.id === a))
+  const pagina1 = await chamar(null, { estado: 'todos', limite: '2', offset: '0' })
+  assert.equal(pagina1.code, 200)
+  assert.equal(pagina1.headers['X-Total-Count'], '3')
+  assert.equal(pagina1.body.length, 2)
+  const pagina2 = await chamar(null, { estado: 'todos', limite: '2', offset: '2' })
+  assert.equal(pagina2.headers['X-Total-Count'], '3')
+  assert.equal(pagina2.body.length, 1)
+  const todas = [...pagina1.body, ...pagina2.body]
+  assert.deepEqual(new Set(todas.map((item) => item.id)), new Set([a, b, c]))
+  const item = todas.find((i) => i.id === a)
+  assert.equal(item.status, 'registrado')
+  assert.equal(item.revisao, false)
+  assert.equal((await chamar(null, { id: a })).code, 404)
+  assert.equal((await chamar(null, { id: a, estado: 'todos' })).body.status, 'registrado')
+
+  const corrige = await chamar({
+    id: a,
+    campos: {
+      pedido: '777',
+      nf: '88',
+      cliente: 'Nome Novo',
+      volume: '3/3',
+      transportadora: 'Total Express'
+    }
+  })
+  assert.equal(corrige.code, 200)
+  assert.equal(corrige.body.status, 'registrado')
+  assert.equal(corrige.body.perfil, 'divine')
+  assert.deepEqual(corrige.body.corrigidos, [
+    'pedido',
+    'nf',
+    'cliente',
+    'volume',
+    'transportadora'
+  ])
+  assert.equal(corrige.body.campos.pedido, '777')
+  assert.equal(corrige.body.campos.cliente, 'Nome Novo')
+
+  await db.query("UPDATE envios SET origem='manual' WHERE codigo_rastreio='TODOS01'")
+  await db.query("UPDATE fotos SET origem='manual' WHERE id=$1", [a])
+  const manual = await chamar({
+    id: a,
+    campos: {
+      pedido: '555',
+      nf: '66',
+      cliente: 'Outro',
+      volume: '9/9',
+      transportadora: 'J&T Express'
+    }
+  })
+  assert.equal(manual.code, 200)
+  assert.equal(manual.body.alterado, false)
+  assert.equal(manual.body.perfil, 'divine')
+  assert.equal(manual.body.campos.pedido, '777')
+  assert.equal(manual.body.campos.nf, '88')
+  assert.equal(manual.body.campos.transportadora, 'Total Express')
+
+  assert.equal((await chamar(null, { estado: 'outro' })).code, 400)
+  assert.equal((await chamar(null, { estado: 'todos', offset: '-1' })).code, 400)
+  assert.equal((await chamar(null, { estado: 'todos', offset: 'x' })).code, 400)
 })
 
 test('Muza análise classifica a operação pela transportadora e audita a correção', async (t) => {

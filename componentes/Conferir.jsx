@@ -268,7 +268,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
                   ))}
                 </select>
               </label>
-              <p>Campos em branco ficam para revisão. Não informe endereço, telefone ou documento.</p>
+              <p>Campos em branco podem ser completados depois. Não informe endereço, telefone ou documento.</p>
               <div className="acoes">
                 <button type="button" onClick={voltar || limpar}>
                   {item ? 'Voltar' : 'Cancelar'}

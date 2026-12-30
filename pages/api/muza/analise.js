@@ -37,14 +37,19 @@ const limitePedido = (valor) => {
   return n >= 1 && n <= 20 ? n : null
 }
 
+const offsetPedido = (valor) => {
+  if (valor === undefined) return 0
+  if (typeof valor !== 'string' || !/^\d+$/.test(valor)) return null
+  const n = Number(valor)
+  return Number.isSafeInteger(n) && n >= 0 ? n : null
+}
+
 function estado(r) {
   const campos =
     r.campos && typeof r.campos === 'object' && !Array.isArray(r.campos) ? r.campos : {}
-  const registroCompleto =
-    r.envio_id && ['pedido', 'nf', 'cliente', 'volume'].every((k) => !!r[k])
   let status
-  if (r.status_banco === 'processando') status = 'erro'
-  else if (r.envio_id) status = registroCompleto ? 'registrado' : 'revisao'
+  if (r.envio_id) status = 'registrado'
+  else if (r.status_banco === 'processando') status = 'erro'
   else status = r.revisao || r.status_banco === 'erro' ? 'revisao' : r.status_banco
   const valores = Object.fromEntries(
     camposAnalise.map((k) => [k, r.envio_id ? (r[k] ?? campos[k] ?? null) : (campos[k] ?? null)])
@@ -67,15 +72,20 @@ function estado(r) {
 }
 
 async function listar(db, req, res) {
-  const { id, perfil } = req.query ?? {}
+  const { id, perfil, estado: estadoPedido } = req.query ?? {}
+  if (estadoPedido !== undefined && !['', 'pendentes', 'todos'].includes(estadoPedido))
+    return res.status(400).json({ erro: 'Estado inválido. Use pendentes ou todos.' })
+  const todos = estadoPedido === 'todos'
   const limite = limitePedido(req.query?.limite)
   if (limite === null) return res.status(400).json({ erro: 'Limite deve ser um inteiro de 1 a 20.' })
+  const offset = offsetPedido(req.query?.offset)
+  if (offset === null) return res.status(400).json({ erro: 'Offset deve ser um inteiro maior ou igual a zero.' })
   if (perfil !== undefined && perfil !== '' && !perfilValido(perfil))
     return res.status(400).json({ erro: 'Operação inválida.' })
   if (id !== undefined && !uuid(id)) return res.status(400).json({ erro: 'Identificador inválido.' })
 
   const params = []
-  let where = disponivel
+  let where = todos ? 'true' : disponivel
   if (typeof perfil === 'string' && perfil) {
     params.push(perfil)
     where += ` AND f.perfil=$${params.length}`
@@ -84,20 +94,35 @@ async function listar(db, req, res) {
     params.push(id)
     where += ` AND f.id=$${params.length}`
   }
-  params.push(id ? 1 : limite)
+  if (id) {
+    const { rows } = await db.query(
+      `SELECT f.id,f.perfil,f.status AS status_banco,f.revisao,f.campos,f.envio_id,f.criado_em,
+        f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,f.imagem,f.mime,
+        e.codigo_rastreio,e.pedido,e.nf,e.cliente,e.volume,e.transportadora
+       FROM fotos f LEFT JOIN envios e ON e.id=f.envio_id
+       WHERE ${where} ORDER BY f.criado_em,f.id LIMIT 1`,
+      params
+    )
+    if (!rows.length)
+      return res.status(404).json({
+        erro: todos ? 'Foto não encontrada.' : 'Foto não encontrada ou sem pendência.'
+      })
+    return res.json(estado(rows[0]))
+  }
+  const total = (
+    await db.query(`SELECT count(*)::int AS total FROM fotos f WHERE ${where}`, params)
+  ).rows[0].total
+  params.push(limite, offset)
   const { rows } = await db.query(
     `SELECT f.id,f.perfil,f.status AS status_banco,f.revisao,f.campos,f.envio_id,f.criado_em,
       f.dia::text AS dia,f.tentativas,f.origem,f.ultimo_erro,f.imagem,f.mime,
       e.codigo_rastreio,e.pedido,e.nf,e.cliente,e.volume,e.transportadora
      FROM fotos f LEFT JOIN envios e ON e.id=f.envio_id
      WHERE ${where}
-     ORDER BY f.criado_em,f.id LIMIT $${params.length}`,
+     ORDER BY f.criado_em,f.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   )
-  if (id) {
-    if (!rows.length) return res.status(404).json({ erro: 'Foto não encontrada ou sem pendência.' })
-    return res.json(estado(rows[0]))
-  }
+  res.setHeader('X-Total-Count', String(total))
   return res.json(rows.map(estado))
 }
 
