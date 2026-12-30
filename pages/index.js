@@ -236,7 +236,9 @@ export default function Inicio({ user, falha }) {
           registros={() => abrir('dia')}
         />
       )}
-      {tela === 'dia' && <Dia podeExcluir={podeExcluir} admin={admin} bloquear={bloquear} />}
+      {tela === 'dia' && (
+        <Dia podeExcluir={podeExcluir} admin={admin} bloquear={bloquear} operacao={user.perfil || ''} />
+      )}
     </main>
   )
 }

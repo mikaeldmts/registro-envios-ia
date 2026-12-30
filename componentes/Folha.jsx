@@ -6,7 +6,7 @@ const hora = (data) => new Date(data).toLocaleTimeString('pt-BR', { timeZone: fu
 const chave = (i) => i.foto_id || i.id
 const estados = { registrado: 'Concluído', revisao: 'Revisão', erro: 'Revisão' }
 
-export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir, impressao, data }) {
+export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir }) {
   const modal = useRef(null)
   const [aberta, abrir] = useState(null)
   const [zoom, ampliar] = useState(false)
@@ -42,21 +42,6 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
       aguardar(false)
     }
   }
-
-  const dadosImpressao = impressao || { lista, data, emitidoEm: null }
-  const gruposImpressao = ['nb', 'divine', null]
-    .map((perfil) => ({
-      perfil,
-      titulo: perfis[perfil] || 'Sem perfil',
-      linhas: dadosImpressao.lista.filter((i) => (i.perfil || null) === perfil)
-    }))
-    .filter((grupo) => grupo.linhas.length)
-  const dataImpressao = dadosImpressao.data
-    ? new Date(dadosImpressao.data + 'T12:00:00-03:00').toLocaleDateString('pt-BR', { timeZone: fuso })
-    : ''
-  const emissao = dadosImpressao.emitidoEm
-    ? new Date(dadosImpressao.emitidoEm).toLocaleString('pt-BR', { timeZone: fuso })
-    : ''
   const atual = lista.find((i) => chave(i) === aberta)
   function mostrar(i) {
     abrir(chave(i))
@@ -126,42 +111,6 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
         </tbody>
       </table>
       {!lista.length && <p>Nenhum registro.</p>}
-
-      <div className="impressao" aria-hidden="true">
-        {gruposImpressao.map((grupo) => (
-          <section className="folha-impressa" key={grupo.perfil || 'sem-perfil'}>
-            <header>
-              <div>
-                <h2>Registro de envios pela transportadora</h2>
-                <p>{grupo.titulo} · {dataImpressao}</p>
-              </div>
-              <p>{grupo.linhas.length} registro{grupo.linhas.length === 1 ? '' : 's'}{emissao ? ' · emitido em ' + emissao : ''}</p>
-            </header>
-            <table>
-              <thead>
-                <tr>
-                  {['PEDIDO', 'NF', 'CLIENTE', 'VOLUME', 'TRANSPORTADORA', 'USUÁRIO', 'STATUS'].map((titulo) => (
-                    <th scope="col" key={titulo}>{titulo}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {grupo.linhas.map((i) => (
-                  <tr key={chave(i)}>
-                    <td>{i.pedido || '—'}</td>
-                    <td>{i.nf || '—'}</td>
-                    <td>{i.cliente || '—'}</td>
-                    <td>{i.volume || '—'}</td>
-                    <td>{i.transportadora || '—'}</td>
-                    <td>{i.autor || i.colaborador || '—'}<small>{hora(i.hora)}</small></td>
-                    <td>{estados[i.status] || 'Pendente'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        ))}
-      </div>
       <dialog ref={modal} aria-label="Conferir etiqueta" onClose={() => abrir(null)}>
         <button type="button" onClick={() => modal.current.close()}>
           Fechar

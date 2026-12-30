@@ -82,24 +82,63 @@ main:has(.dia) { max-width:1080px }
 .folha .excluir { color:#9b271a }
 .folha .acoes.selecao { position:sticky; left:0; width:fit-content; max-width:100%; padding:12px; z-index:1 }
 .folha .acoes .excluir { background:#9b271a; color:white; border:0 }
-
+.dia header .acoes { flex:1; justify-content:flex-end }
+header button.imprimir { background:#007465; color:white; border:0; font-size:15px; padding:8px 14px; flex:0 0 auto }
+header button.imprimir svg { flex-shrink:0 }
 .impressao { display:none }
+@page {
+  size: A4 landscape;
+  margin: 12mm 10mm 16mm;
+  @bottom-left {
+    content: "Registro de envios · horário de Fortaleza";
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 9pt;
+    color: #000;
+  }
+  @bottom-right {
+    content: "Página " counter(page) " de " counter(pages);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 9pt;
+    color: #000;
+  }
+}
 @media print {
-  @page { size:A4 landscape; margin:10mm }
-  body { background:white; color:#000; font-size:11px }
-  main { max-width:none; padding:0 }
-  main > *:not(.folha), .folha > *:not(.impressao) { display:none !important }
-  .folha { overflow:visible; border:0; border-radius:0 }
-  .impressao { display:block }
-  .folha-impressa { break-after:page; page-break-after:always }
-  .folha-impressa:last-child { break-after:auto; page-break-after:auto }
-  .folha-impressa header { align-items:end; border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:8px }
-  .folha-impressa h2 { font-size:17px; margin:0 0 2px }
-  .folha-impressa p { color:#000; font-size:11px }
-  .folha-impressa table { width:100%; min-width:0; border-collapse:collapse; font-size:10.5px }
-  .folha-impressa thead { display:table-header-group }
-  .folha-impressa tr { break-inside:avoid; page-break-inside:avoid }
-  .folha-impressa th { background:#eee !important; color:#000; border:1px solid #555; padding:5px; font-size:9.5px; -webkit-print-color-adjust:exact; print-color-adjust:exact }
-  .folha-impressa td { border:1px solid #777; padding:4px 5px; max-width:none; overflow-wrap:anywhere }
-  .folha-impressa td small { color:#333; font-size:9px; margin-top:1px }
+  html, body, #__next, main, main:has(.dia) {
+    background: #fff !important;
+    color: #000 !important;
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  main > *:not(.impressao), nav, .barra, .selecao, button, dialog, img, video { display: none !important }
+  .impressao { display: block !important; color: #000; background: #fff; font: 11pt/1.35 "Segoe UI", system-ui, sans-serif }
+  .impressao, .impressao * { color: #000 !important; background: transparent !important; box-shadow: none !important; text-shadow: none !important }
+  .impressao section { display: block !important; border: 0 !important; border-radius: 0 !important; padding: 0 !important; margin: 0 !important }
+  .impressao .quebra { break-before: page; page-break-before: always }
+  .impressao .cabecalho, .impressao h2, .impressao .meta, .impressao .legenda { break-after: avoid; page-break-after: avoid }
+  .impressao .cabecalho { break-inside: avoid; page-break-inside: avoid }
+  .impressao h2 { display: block; font-size: 16pt; line-height: 1.2; margin: 0 0 1.5mm; letter-spacing: 0 }
+  .impressao p, .impressao small { padding: 0 !important; text-align: left !important }
+  .impressao .meta { margin: 0 0 1mm; font-size: 10pt }
+  .impressao .legenda { margin: 0 0 4mm; font-size: 8.5pt }
+  .impressao .vazio { margin-top: 4mm; font-size: 11pt }
+  .impressao table { width: 100%; border-collapse: collapse; table-layout: fixed }
+  .impressao thead { display: table-header-group }
+  .impressao tfoot { display: table-footer-group }
+  .impressao tr, .impressao td, .impressao th { break-inside: avoid; page-break-inside: avoid }
+  .impressao th, .impressao td { padding: 1.6mm 2mm; vertical-align: top; overflow-wrap: anywhere; border-bottom: 0.4pt solid #222 }
+  .impressao th { font-size: 8.5pt; letter-spacing: .04em; text-align: left; font-weight: 700; border-bottom: 1.5pt solid #000 }
+  .impressao th.repete { font-size: 10pt; letter-spacing: 0; font-weight: 650; border-bottom: 0.4pt solid #000 }
+  .impressao td { font-size: 11pt }
+  .impressao td:nth-child(1) { width: 14% }
+  .impressao td:nth-child(2) { width: 12% }
+  .impressao td:nth-child(3) { width: 28% }
+  .impressao td:nth-child(4) { width: 10% }
+  .impressao td:nth-child(5) { width: 18% }
+  .impressao td:nth-child(6) { width: 18% }
+  .impressao small { display: block; margin-top: .4mm; font-size: 8pt; font-weight: 400 }
+  .impressao .marca { font-weight: 700; letter-spacing: .04em; text-transform: uppercase }
+  .impressao tfoot td { border-bottom: 0; border-top: 0.6pt solid #000; font-size: 8.5pt; padding-top: 2mm }
 }

@@ -1,20 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Printer, RefreshCw } from 'lucide-react'
 import { api, elegivel, fila, hoje } from '../lib/cliente'
 import { perfis } from '../lib/campos'
 import Conferir from './Conferir'
 import Folha from './Folha'
+import Impressao from './Impressao'
 
-export default function Dia({ bloquear, admin, podeExcluir }) {
+export default function Dia({ bloquear, admin, podeExcluir, operacao = '' }) {
   const [perfil, filtrar] = useState('')
   const versao = useRef(0)
   const [data, selecionar] = useState(() => hoje())
   const [lista, listar] = useState([])
+  const [copia, congelar] = useState(null)
   const [item, abrir] = useState(null)
   const [erro, avisar] = useState('')
   const [resumo, relatar] = useState('')
   const [ocupado, aguardar] = useState(false)
-  const [impressao, prepararImpressao] = useState(null)
+  const tela = useRef({})
+  tela.current = { lista, data, perfil, admin, operacao }
   const candidatos = lista.filter((i) => !i.aguardando_muza && elegivel(i))
   async function carregar() {
     const atual = ++versao.current
@@ -44,6 +48,11 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
       clearTimeout(timer)
     }
   }, [data, perfil, item])
+  useEffect(() => {
+    const preparar = () => flushSync(fotografar)
+    window.addEventListener('beforeprint', preparar)
+    return () => window.removeEventListener('beforeprint', preparar)
+  }, [])
   async function reanalisar() {
     aguardar(true)
     bloquear(true)
@@ -70,24 +79,34 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
     aguardar(false)
     bloquear(false)
   }
-  function imprimir() {
-    prepararImpressao({ lista: [...lista], data, emitidoEm: new Date().toISOString() })
-    requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
+  function fotografar() {
+    const atual = tela.current
+    congelar({
+      linhas: atual.lista.map((i) => ({ ...i })),
+      data: atual.data,
+      filtro: atual.admin ? atual.perfil : atual.operacao,
+      quando: new Date()
+    })
   }
-  useEffect(() => {
-    const limpar = () => prepararImpressao(null)
-    window.addEventListener('afterprint', limpar)
-    return () => window.removeEventListener('afterprint', limpar)
-  }, [])
+  function imprimir() {
+    flushSync(fotografar)
+    window.print()
+  }
   if (item) return <Conferir item={item} voltar={() => abrir(null)} bloquear={bloquear} />
   return (
     <>
       <section className="inicio dia">
         <header>
           <h2>Registros do dia</h2>
-          <button disabled={!data || ocupado} onClick={() => carregar()} aria-label="Atualizar">
-            <RefreshCw size={19} />
-          </button>
+          <div className="acoes">
+            <button type="button" className="imprimir" disabled={!data} onClick={imprimir}>
+              <Printer size={18} />
+              Imprimir folha
+            </button>
+            <button disabled={!data || ocupado} onClick={() => carregar()} aria-label="Atualizar">
+              <RefreshCw size={19} />
+            </button>
+          </div>
         </header>
         <label>
           Data em Fortaleza
@@ -123,14 +142,9 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
             </select>
           </label>
         )}
-        <div className="acoes">
-          <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
-            Reanalisar fotos do dia ({candidatos.length})
-          </button>
-          <button disabled={ocupado || !lista.length} onClick={imprimir}>
-            <Printer size={19} /> Imprimir folha ({lista.length})
-          </button>
-        </div>
+        <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
+          Reanalisar fotos do dia ({candidatos.length})
+        </button>
         {erro && <p role="alert">{erro}</p>}
         {resumo && <p role="status">{resumo}</p>}
         {ocupado && !resumo && <p>Carregando…</p>}
@@ -144,11 +158,10 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
           relatar('')
         }}
         lista={lista}
-        impressao={impressao}
-        data={data}
         conferir={abrir}
         ocupado={ocupado}
       />
+      <Impressao copia={copia} />
     </>
   )
 }
