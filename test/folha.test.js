@@ -109,3 +109,25 @@ test('exclusão individual e múltipla exige confirmação com a quantidade e at
   assert.equal(document.querySelectorAll('tbody tr').length, 0)
   assert.equal(document.querySelector('dialog').open, false)
 })
+
+test('impressão usa o dia e a operação da consulta e fica restrita à folha diária com dados', async (t) => {
+  const { root, document, window, Folha } = await montar(t)
+  const imprimir = t.mock.fn()
+  window.print = imprimir
+  const lista = [{ id: 1, pedido: '0012', hora: new Date(), status: 'registrado' }]
+  const render = (props) => act(() => root.render(React.createElement(Folha, { lista, ...props })))
+  const botao = () => document.querySelector('.impressao button')
+  await render({})
+  assert.equal(botao(), null)
+  const dia = { data: '2026-03-02', operacao: 'Divine Pro' }
+  await render({ ...dia, lista: [] })
+  assert.ok(botao().disabled)
+  await render({ ...dia, ocupado: true })
+  assert.ok(botao().disabled)
+  await render({ ...dia, erroConsulta: 'Sem conexão' })
+  assert.ok(botao().disabled)
+  await render(dia)
+  assert.match(document.querySelector('.papel').textContent, /02\/03\/2026 · Divine Pro · Total de registros: 1/)
+  botao().click()
+  assert.equal(imprimir.mock.callCount(), 1)
+})

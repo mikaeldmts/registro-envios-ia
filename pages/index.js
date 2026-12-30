@@ -178,7 +178,7 @@ export default function Inicio({ user, falha }) {
   const menu = [
     ['um', Camera, 'Processar um', 'Confira os dados antes de salvar'],
     ['lote', Layers, 'Processar em lote', 'Fotografe várias etiquetas em sequência'],
-    ['dia', History, 'Registros do dia', 'Consulte fotos e resolva pendências']
+    ['dia', History, 'Registros do dia', 'Confira pendências e imprima a folha de expedição']
   ]
   if (user.papel === 'admin') menu.push(['contas', Users, 'Contas', 'Gerencie o acesso da equipe'])
   return (
@@ -209,7 +209,7 @@ export default function Inicio({ user, falha }) {
       )}
       {admin && tela === 'inicio' && <Operacao valor={perfil} mudar={(e) => escolher(e.target.value)} />}
       {(admin || user.perfil) && tela !== 'dia' && tela !== 'contas' && (tela !== 'inicio' || !admin) && (
-        <strong>{perfis[perfil]}</strong>
+        <strong className="operacao">{perfis[perfil]}</strong>
       )}
       {tela === 'inicio' && (admin || user.perfil) && (
         <nav className="inicio">
@@ -236,7 +236,7 @@ export default function Inicio({ user, falha }) {
           registros={() => abrir('dia')}
         />
       )}
-      {tela === 'dia' && <Dia podeExcluir={podeExcluir} admin={admin} bloquear={bloquear} />}
+      {tela === 'dia' && <Dia perfilUsuario={user.perfil} podeExcluir={podeExcluir} admin={admin} bloquear={bloquear} />}
     </main>
   )
 }

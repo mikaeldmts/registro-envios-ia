@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { Printer } from 'lucide-react'
 import { perfis } from '../lib/campos.js'
 import { api, elegivel, fuso } from '../lib/cliente.js'
 
@@ -6,7 +7,7 @@ const hora = (data) => new Date(data).toLocaleTimeString('pt-BR', { timeZone: fu
 const chave = (i) => i.foto_id || i.id
 const estados = { registrado: 'Concluído', revisao: 'Revisão', erro: 'Revisão' }
 
-export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir }) {
+export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir, data, operacao, erroConsulta }) {
   const modal = useRef(null)
   const [aberta, abrir] = useState(null)
   const [zoom, ampliar] = useState(false)
@@ -49,7 +50,15 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
     modal.current.showModal()
   }
   return (
-    <div className="folha">
+    <div className={data ? 'folha relatorio' : 'folha'}>
+      {data && (
+        <header className="impressao">
+          <strong>{lista.length} {lista.length === 1 ? 'registro' : 'registros'} · {operacao}</strong>
+          <button className="principal" disabled={!lista.length || erroConsulta || ocupado || excluindo} onClick={() => window.print()}>
+            <Printer size={18} /> Imprimir dia
+          </button>
+        </header>
+      )}
       {podeExcluir && selecionadas.length > 0 && (
         <div className="acoes selecao">
           <button disabled={excluindo} onClick={() => marcar(new Set())}>
@@ -62,7 +71,15 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
       )}
       {erro && <p role="alert">{erro}</p>}
       <table>
-        <caption>Registro de envios pela transportadora</caption>
+        <caption>
+          <span>Registro de envios pela transportadora</span>
+          {data && (
+            <div className="papel">
+              Folha de expedição
+              <small>{data.split('-').reverse().join('/')} · {operacao} · Total de registros: {lista.length}</small>
+            </div>
+          )}
+        </caption>
         <thead>
           <tr>
             {['PEDIDO', 'NF', 'CLIENTE', 'VOLUME', 'TRANSPORTADORA', 'USUÁRIO'].map((titulo) => (
@@ -95,14 +112,14 @@ export default function Folha({ lista, conferir, ocupado, podeExcluir, aoExcluir
                   </div>
                 )}
               </td>
-              <td>{i.nf || '—'}</td>
-              <td>{i.cliente || '—'}</td>
-              <td>{i.volume || '—'}</td>
-              <td>
+              <td data-campo="NF">{i.nf || '—'}</td>
+              <td data-campo="Cliente">{i.cliente || '—'}</td>
+              <td data-campo="Volume">{i.volume || '—'}</td>
+              <td data-campo="Transportadora">
                 {i.transportadora || '—'}
                 <small>{perfis[i.perfil] || 'Sem perfil'}</small>
               </td>
-              <td>
+              <td data-campo="Usuário">
                 {i.autor || i.colaborador}
                 <small>{hora(i.hora)}</small>
               </td>

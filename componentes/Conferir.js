@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Camera, Upload, Check, PenLine, X } from 'lucide-react'
+import { Camera, Upload, Check, PenLine, ScanLine, X } from 'lucide-react'
 import { api, arquivo } from '../lib/cliente'
 import { transportadoras } from '../lib/campos'
 
@@ -123,8 +123,8 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
     }
   }
   return (
-    <section>
-      <h2>{revisao ? 'Confira a etiqueta' : 'Processar um'}</h2>
+    <section className="captura">
+      <h2><ScanLine size={22} />{revisao ? 'Confira a etiqueta' : 'Capturar etiqueta'}</h2>
       <form onSubmit={salvar}>
         <fieldset disabled={!!ocupado}>
           {sucesso && (
@@ -154,7 +154,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
           {!rascunho && id && <Foto src={'/api/fotos?id=' + id} />}
           {!item && !rascunho && (
             <>
-              <p>
+              <p className="instrucao">
                 {id
                   ? 'Outra foto completa apenas os campos vazios. A anterior continua no dia.'
                   : 'Enquadre a etiqueta inteira. A foto será salva e enviada à Groq.'}
@@ -163,6 +163,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
               {!revisao && (
                 <button
                   type="button"
+                  className="manual"
                   onClick={() => {
                     revisar(true)
                     confirmar('')

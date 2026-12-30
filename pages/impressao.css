@@ -1,0 +1,24 @@
+@media print {
+  @page { size:A4 portrait; margin:14mm 10mm }
+  body:has(.relatorio) { background:white; color:black }
+  main:has(.relatorio) { max-width:none; padding:0; margin:0 }
+  main:has(.relatorio) > :not(.relatorio),
+  .relatorio > :not(table), .relatorio caption > span,
+  .relatorio .selecao, .relatorio .registrado td:first-child small { display:none }
+  .relatorio { overflow:visible; border:none; border-radius:0; box-shadow:none }
+  .relatorio caption { display:table-caption; padding:0 0 5mm }
+  .papel { display:block; font-size:16pt }
+  .relatorio table { min-width:0; table-layout:fixed; font:9pt/1.3 Arial,sans-serif }
+  .relatorio thead { display:table-header-group }
+  .relatorio tr { break-inside:avoid; background:white !important }
+  .relatorio th,.relatorio td { border:1px solid #999; padding:2mm 1.5mm; vertical-align:top }
+  .relatorio th { font-size:8pt; letter-spacing:0; color:black; background:white }
+  .relatorio th:nth-child(1) { width:16% }
+  .relatorio th:nth-child(2) { width:13% }
+  .relatorio th:nth-child(3) { width:25% }
+  .relatorio th:nth-child(4) { width:10% }
+  .relatorio th:nth-child(5) { width:20% }
+  .relatorio td:first-child { position:static }
+  .relatorio td button { min-height:0; font:inherit; overflow-wrap:anywhere; max-width:100% }
+  .relatorio small,.relatorio tbody tr td:first-child small { color:#333; background:none; font-size:8pt; padding:0; margin-top:1mm }
+}

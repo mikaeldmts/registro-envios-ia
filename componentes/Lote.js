@@ -1,6 +1,6 @@
 import Folha from './Folha'
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Zap, ZapOff } from 'lucide-react'
+import { Camera, Layers, Zap, ZapOff } from 'lucide-react'
 import { arquivo, fila, reduzir } from '../lib/cliente'
 import { flashAutomatico, iluminar, suportaLanterna } from '../lib/flash'
 import { Seletor } from './Conferir'
@@ -111,10 +111,10 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
     }
   }
   return (
-    <section className="inicio">
+    <section className="inicio lote">
       <header>
-        <h2>{fim ? 'Resumo do lote' : 'Processar em lote'}</h2>
-        <strong>{itens.length} capturadas</strong>
+        <h2><Layers size={21} />{fim ? 'Resumo do lote' : 'Processar em lote'}</h2>
+        <strong className="contador">{itens.length} {itens.length === 1 ? 'captura' : 'capturas'}</strong>
       </header>
       {!fim && (
         <>
@@ -150,19 +150,20 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
       )}
       {erro && <p role="alert">{erro}</p>}
       {!!itens.length && (
-        <header>
+        <header className="ultima">
           <img
             className="mini"
             src={miniatura?.foto || itens[0].foto || '/api/fotos?id=' + itens[0].id}
             alt="Última captura"
           />
-          <strong>{itens.length - enviando.length} salvas no banco</strong>
+          <strong>Fotos salvas · {itens.length - enviando.length} de {itens.length}</strong>
         </header>
       )}
-      <div role="status">
-        {itens.filter((i) => i.status === 'registrado').length} registradas · {pendentes.length} pendentes ·{' '}
-        {itens.filter((i) => i.status === 'revisao').length} para revisão ·{' '}
-        {itens.filter((i) => i.status === 'erro').length} com erro
+      <div className="resumo" role="status" aria-atomic="true">
+        <span><b>{itens.filter((i) => i.status === 'registrado').length}</b>Registradas</span>
+        <span><b>{pendentes.length}</b>Pendentes</span>
+        <span><b>{itens.filter((i) => i.status === 'revisao').length}</b>Em revisão</span>
+        <span><b>{itens.filter((i) => i.status === 'erro').length}</b>Com erro</span>
       </div>
       {itens.some((i) => i.salva) && (
         <Folha

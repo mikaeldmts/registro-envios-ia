@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { CalendarDays, RefreshCw } from 'lucide-react'
 import { api, elegivel, fila, hoje } from '../lib/cliente'
 import { perfis } from '../lib/campos'
 import Conferir from './Conferir'
 import Folha from './Folha'
 
-export default function Dia({ bloquear, admin, podeExcluir }) {
+export default function Dia({ bloquear, admin, perfilUsuario, podeExcluir }) {
   const [perfil, filtrar] = useState('')
   const versao = useRef(0)
   const [data, selecionar] = useState(() => hoje())
-  const [lista, listar] = useState([])
+  const [linhasDia, listar] = useState(null)
+  const lista = linhasDia ?? []
   const [item, abrir] = useState(null)
   const [erro, avisar] = useState('')
   const [resumo, relatar] = useState('')
@@ -74,7 +75,7 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
     <>
       <section className="inicio dia">
         <header>
-          <h2>Registros do dia</h2>
+          <h2><CalendarDays size={21} />Registros do dia</h2>
           <button disabled={!data || ocupado} onClick={() => carregar()} aria-label="Atualizar">
             <RefreshCw size={19} />
           </button>
@@ -87,7 +88,8 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
             value={data}
             onChange={(e) => {
               selecionar(e.target.value)
-              listar([])
+              listar(null)
+              avisar('')
               relatar('')
             }}
           />
@@ -100,7 +102,8 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
               value={perfil}
               onChange={(e) => {
                 filtrar(e.target.value)
-                listar([])
+                listar(null)
+                avisar('')
                 relatar('')
               }}
             >
@@ -113,25 +116,31 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
             </select>
           </label>
         )}
-        <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
+        <button className="reanalisar" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
           Reanalisar fotos do dia ({candidatos.length})
         </button>
         {erro && <p role="alert">{erro}</p>}
         {resumo && <p role="status">{resumo}</p>}
-        {ocupado && !resumo && <p>Carregando…</p>}
       </section>
-      <Folha
-        key={data + perfil}
-        podeExcluir={podeExcluir}
-        aoExcluir={(ids) => {
-          versao.current++
-          listar((linhas) => linhas.filter((i) => !ids.has(i.foto_id || i.id)))
-          relatar('')
-        }}
-        lista={lista}
-        conferir={abrir}
-        ocupado={ocupado}
-      />
+      {!data ? <p>Selecione uma data.</p> : linhasDia === null ? (
+        !erro && <p role="status">Carregando registros…</p>
+      ) : (
+        <Folha
+          data={data}
+          operacao={perfis[admin ? perfil : perfilUsuario] || 'Todas as operações'}
+          key={data + perfil}
+          podeExcluir={podeExcluir}
+          aoExcluir={(ids) => {
+            versao.current++
+            listar((linhas) => linhas.filter((i) => !ids.has(i.foto_id || i.id)))
+            relatar('')
+          }}
+          lista={lista}
+          conferir={abrir}
+          ocupado={ocupado}
+          erroConsulta={erro}
+        />
+      )}
     </>
   )
 }
