@@ -16,6 +16,7 @@ Preencha `.env.local` com valores próprios. Use a saída aleatória do último 
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL do Neon. Prefira o endpoint pooled com TLS verificado. |
 | `MUZA_API_TOKEN` | Segredo exclusivo da Muza. Ausente ou vazio desativa a API da Muza e mantém a Groq como leitora direta. |
+| `MUZA_API_KEY` | Chave exclusiva da Muza para analisar fotos pendentes e em revisão. Ausente ou vazia desativa `/api/muza/analise`. Não substitui `MUZA_API_TOKEN`. |
 | `MUZA_JANELA_SEGUNDOS` | Prioridade antes do primeiro claim. Padrão de **120 segundos** (1 a 240). |
 | `MUZA_CLAIM_SEGUNDOS` | Prazo para baixar, ler e enviar a leitura a partir de cada claim. Padrão de **180 segundos** (1 a 210). |
 | `MUZA_REIVINDICACAO_SEGUNDOS` | Tempo para reivindicar de novo após a primeira expiração. Padrão de **3 segundos** (1 a 30). |
@@ -34,7 +35,7 @@ Na Vercel, use o preset Next.js, a branch `main` e as variáveis em Production, 
 ### Ativação segura
 
 1. Mikael deve gerar 32 bytes aleatórios no gerador do cofre de segredos ou com `openssl rand -hex 32` em terminal privado, sem gravação de sessão. Use um valor exclusivo para este serviço.
-2. No projeto da Vercel, em **Settings → Environment Variables**, cadastrar `MUZA_API_TOKEN` como variável sensível de servidor em Production. Não usar prefixo público. Os três tempos são opcionais e aceitam segundos inteiros. Valores ausentes, vazios ou fora da faixa usam o padrão de cada variável. Se `MUZA_JANELA_SEGUNDOS` já estiver definida como `10`, remova a variável ou altere para `120` para usar o novo prazo. Faça novo deploy após alterar a configuração.
+2. No projeto da Vercel, em **Settings → Environment Variables**, cadastrar `MUZA_API_TOKEN` como variável sensível de servidor em Production. Para a análise de pendências, cadastrar também `MUZA_API_KEY`, com outro valor aleatório exclusivo. Não usar prefixo público. Os três tempos são opcionais e aceitam segundos inteiros. Valores ausentes, vazios ou fora da faixa usam o padrão de cada variável. Se `MUZA_JANELA_SEGUNDOS` já estiver definida como `10`, remova a variável ou altere para `120` para usar o novo prazo. Faça novo deploy após alterar a configuração.
 3. Compartilhar o mesmo item pelo cofre seguro com a identidade de serviço da Muza. A Muza deve ler o segredo do cofre em execução. Não enviar em chat, commit, URL, logs ou captura de tela. Desativar a gravação de cabeçalhos de autenticação, claims, imagens e respostas sensíveis também no cliente e nos proxies.
 4. Configurar a Muza para consultar a fila via HTTPS, por exemplo a cada 2 segundos enquanto houver trabalho. Validar com etiquetas fictícias nas duas operações. Para desativar, remover o token e publicar novamente. A Groq e a conferência manual continuam disponíveis.
 
@@ -76,6 +77,13 @@ Exemplo fictício de leitura parcial. Enviar identificadores como texto para pre
 ```
 
 A auditoria usa `origem` (muza, groq ou manual) e `concluida_em` em fotos e envios. A foto mantém o contador de tentativas, o início da última leitura e os horários da última reivindicação e falha da Muza. Um envio completo já existente preserva sua autoria e origem ao receber outra foto.
+
+### Análise de pendências sem Groq
+
+A rota `GET/POST /api/muza/analise` usa `MUZA_API_KEY`, sem cookie de usuário e sem reserva. Enviar `Authorization: Bearer <chave>` ou `X-API-Key: <chave>`. Sem chave configurada a rota responde 404; chave ausente ou errada responde 401. Ela não chama a Groq. A Groq continua como contenção apenas na foto nova, depois da janela da fila prioritária.
+
+- `GET /api/muza/analise` lista até 20 fotos pendentes ou em revisão, da mais antiga para a mais nova, com `id`, `perfil`, `status`, `revisao`, `criado_em`, `dia`, `tentativas`, `origem`, `ultimo_erro`, `envio_id`, `codigo_rastreio`, `campos` e `imagem` em data URL JPEG. Usar `?id=<uuid>` para uma foto, `?perfil=nb` ou `?perfil=divine` para filtrar e `?limite=1..20` (padrão 5). Ficam fora fotos concluídas, em processamento ativo ou com reserva ativa.
+- `POST /api/muza/analise` recebe `id`, `campos` com `pedido`, `nf`, `cliente`, `volume` e `transportadora`, e opcionalmente `incertos`. A gravação preenche somente campos vazios na foto e no envio vinculado. Valores existentes não mudam, inclusive correções manuais, e `origem='manual'` é preservada. Quando o envio vinculado fica completo, a foto retorna `status='registrado'`; sem envio vinculado, os campos ficam na foto para conferência e o retorno é `status='revisao'`. Foto concluída, em processamento ou com reserva ativa retorna 409.
 
 ## Operação pela transportadora
 

@@ -1,4 +1,5 @@
 import muza from '../pages/api/muza/[acao].js'
+import analise from '../pages/api/muza/analise.js'
 import excluir from '../pages/api/excluir.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -40,6 +41,7 @@ async function iniciar(t) {
   })
   configurarChaves()
   delete process.env.MUZA_API_TOKEN
+  delete process.env.MUZA_API_KEY
   Object.assign(process.env, {
     LOGIN_ADMIN: chefe.login,
     SENHA_ADMIN: chefe.senha,
@@ -955,4 +957,190 @@ test('Muza grava os prazos padrão, personalizados e inválidos e só permite um
     await db.query('UPDATE fotos SET claim_ate=now(),muza_ate=now() WHERE id=$1', [id])
     assert.equal((await pegar()).foto, null)
   }
+})
+
+async function portaAnalise(t) {
+  const contexto = await iniciar(t)
+  const chave = 'chave-ficticia-analise'
+  process.env.MUZA_API_KEY = chave
+  const chamar = (body, query = {}, headers = {}) =>
+    contexto.api(analise, null, body, query, { authorization: 'Bearer ' + chave, ...headers })
+  return { ...contexto, chamar, chave }
+}
+
+test('Muza análise exige MUZA_API_KEY própria e fica desativada sem configuração', async (t) => {
+  const { api, admin, chamar } = await portaAnalise(t)
+  assert.equal((await api(analise, admin)).code, 401)
+  assert.equal((await chamar(null, {}, { authorization: 'Bearer errado' })).code, 401)
+  assert.equal((await chamar(null, {}, { authorization: '' })).code, 401)
+  const lista = await chamar(null)
+  assert.equal(lista.code, 200)
+  assert.equal(lista.headers['Cache-Control'], 'private, no-store')
+  assert.equal((await chamar({ id: crypto.randomUUID(), campos: dados })).code, 404)
+  delete process.env.MUZA_API_KEY
+  assert.equal((await chamar(null)).code, 404)
+})
+
+test('Muza análise lista pendentes e revisão com imagem, sem concluídas ou reservadas', async (t) => {
+  const { api, admin, db, chamar } = await portaAnalise(t)
+  const pendente = crypto.randomUUID()
+  const completo = crypto.randomUUID()
+  const revisao = crypto.randomUUID()
+  const processando = crypto.randomUUID()
+  const reservada = crypto.randomUUID()
+  for (const id of [pendente, completo, revisao, processando, reservada])
+    assert.equal((await api(fotos, admin, { id, foto, perfil: 'nb' })).code, 201)
+  assert.equal((await api(envios, admin, { ...dados, id: completo, codigo_rastreio: 'COMPLETO01' })).code, 201)
+  assert.equal(
+    (await api(envios, admin, { ...dados, id: revisao, codigo_rastreio: 'REVISAO01', nf: '' })).body.status,
+    'revisao'
+  )
+  await db.query("UPDATE fotos SET status='processando',inicio=now() WHERE id=$1", [processando])
+  await db.query("UPDATE fotos SET claim_hash='x',claim_ate=now()+interval '1 minute' WHERE id=$1", [reservada])
+
+  const lista = await chamar(null)
+  assert.equal(lista.code, 200)
+  const ids = lista.body.map((item) => item.id)
+  assert.ok(ids.includes(pendente) && ids.includes(revisao))
+  for (const fora of [completo, processando, reservada]) assert.ok(!ids.includes(fora))
+  const itemPendente = lista.body.find((item) => item.id === pendente)
+  assert.equal(itemPendente.status, 'pendente')
+  assert.equal(itemPendente.revisao, false)
+  assert.equal(itemPendente.imagem, 'data:image/jpeg;base64,/9j/AA==')
+  assert.deepEqual(itemPendente.campos, {
+    pedido: null,
+    nf: null,
+    cliente: null,
+    volume: null,
+    transportadora: null
+  })
+  const itemRevisao = lista.body.find((item) => item.id === revisao)
+  assert.equal(itemRevisao.status, 'revisao')
+  assert.equal(itemRevisao.revisao, true)
+  assert.equal(itemRevisao.envio_id !== null, true)
+  assert.equal(itemRevisao.campos.pedido, dados.pedido)
+  assert.equal(itemRevisao.campos.nf, null)
+  assert.equal(itemRevisao.campos.transportadora, dados.transportadora)
+
+  assert.equal((await chamar(null, { id: pendente })).body.imagem, 'data:image/jpeg;base64,/9j/AA==')
+  assert.equal((await chamar(null, { id: completo })).code, 404)
+  assert.equal((await chamar(null, { id: processando })).code, 404)
+  assert.equal((await chamar(null, { perfil: 'divine' })).body.length, 0)
+  assert.equal((await chamar(null, { limite: '1' })).body.length, 1)
+  assert.equal((await chamar(null, { limite: '0' })).code, 400)
+  assert.equal((await chamar(null, { perfil: 'outro' })).code, 400)
+})
+
+test('Muza análise preenche só campos vazios e preserva correção manual', async (t) => {
+  const { api, admin, db, chamar } = await portaAnalise(t)
+  const pendente = crypto.randomUUID()
+  await api(fotos, admin, { id: pendente, foto, perfil: 'nb' })
+  const primeira = await chamar({ id: pendente, campos: dados })
+  assert.equal(primeira.code, 200)
+  assert.equal(primeira.body.status, 'revisao')
+  assert.equal(primeira.body.envio_id, null)
+  assert.deepEqual(primeira.body.preenchidos, [
+    'pedido',
+    'nf',
+    'cliente',
+    'volume',
+    'transportadora'
+  ])
+  assert.deepEqual(primeira.body.campos, {
+    pedido: dados.pedido,
+    nf: dados.nf,
+    cliente: dados.cliente,
+    volume: dados.volume,
+    transportadora: dados.transportadora
+  })
+  assert.equal(primeira.body.alterado, true)
+  const salva = (await db.query('SELECT * FROM fotos WHERE id=$1', [pendente])).rows[0]
+  assert.equal(salva.envio_id, null)
+  assert.equal(salva.status, 'pendente')
+  assert.equal(salva.revisao, true)
+  assert.equal(salva.origem, 'muza')
+  assert.equal(salva.muza_ate, null)
+
+  const repetida = await chamar({
+    id: pendente,
+    campos: { ...dados, pedido: '999', nf: '888', cliente: 'Outro Nome', transportadora: 'Total Express' }
+  })
+  assert.equal(repetida.code, 200)
+  assert.equal(repetida.body.alterado, false)
+  assert.deepEqual(repetida.body.preenchidos, [])
+  assert.deepEqual(repetida.body.campos, primeira.body.campos)
+  assert.equal((await chamar({ id: pendente, campos: dados, incertos: ['nada'] })).code, 400)
+
+  const manualFoto = crypto.randomUUID()
+  await api(fotos, admin, { id: manualFoto, foto, perfil: 'nb' })
+  await db.query(
+    `UPDATE fotos SET campos=$2::jsonb,origem='manual',revisao=true WHERE id=$1`,
+    [manualFoto, JSON.stringify({ pedido: 'MANUAL' })]
+  )
+  const parcial = await chamar({
+    id: manualFoto,
+    campos: { pedido: '999', nf: '12', cliente: 'Nome Fictício', volume: '1', transportadora: 'J&T Express' }
+  })
+  assert.equal(parcial.code, 200)
+  assert.equal(parcial.body.campos.pedido, 'MANUAL')
+  assert.equal(parcial.body.campos.nf, '12')
+  assert.deepEqual(parcial.body.preenchidos, ['nf', 'cliente', 'volume', 'transportadora'])
+  const linhaManual = (await db.query('SELECT campos,origem FROM fotos WHERE id=$1', [manualFoto])).rows[0]
+  assert.equal(linhaManual.campos.pedido, 'MANUAL')
+  assert.equal(linhaManual.origem, 'manual')
+
+  const revisao = crypto.randomUUID()
+  await api(fotos, admin, { id: revisao, foto, perfil: 'nb' })
+  const manual = await api(envios, admin, { ...dados, id: revisao, nf: '', volume: '' })
+  assert.equal(manual.body.status, 'revisao')
+  const envioId = (await db.query('SELECT envio_id FROM fotos WHERE id=$1', [revisao])).rows[0].envio_id
+  const leitura = await chamar({
+    id: revisao,
+    campos: {
+      pedido: '777',
+      nf: '55',
+      cliente: 'Nome Diferente',
+      volume: '2/2',
+      transportadora: 'Total Express'
+    }
+  })
+  assert.equal(leitura.code, 200)
+  assert.equal(leitura.body.status, 'registrado')
+  assert.equal(leitura.body.revisao, false)
+  assert.deepEqual(leitura.body.preenchidos, ['nf', 'volume'])
+  assert.deepEqual(leitura.body.campos, {
+    pedido: dados.pedido,
+    nf: '55',
+    cliente: dados.cliente,
+    volume: '2/2',
+    transportadora: dados.transportadora
+  })
+  const envio = (await db.query('SELECT * FROM envios WHERE id=$1', [envioId])).rows[0]
+  assert.equal(envio.pedido, dados.pedido)
+  assert.equal(envio.nf, '55')
+  assert.equal(envio.cliente, dados.cliente)
+  assert.equal(envio.volume, '2/2')
+  assert.equal(envio.transportadora, dados.transportadora)
+  assert.equal(envio.origem, 'manual')
+  const linha = (await db.query('SELECT * FROM fotos WHERE id=$1', [revisao])).rows[0]
+  assert.equal(linha.status, 'registrado')
+  assert.equal(linha.revisao, false)
+  assert.equal(linha.origem, 'manual')
+  assert.equal(linha.envio_id, envioId)
+  assert.equal((await chamar({ id: revisao, campos: dados })).code, 409)
+})
+
+test('Muza análise classifica a operação pela transportadora e audita a correção', async (t) => {
+  const { api, admin, db, chamar } = await portaAnalise(t)
+  const id = crypto.randomUUID()
+  await api(fotos, admin, { id, foto, perfil: 'divine' })
+  const r = await chamar({ id, campos: { transportadora: 'J&T' } })
+  assert.equal(r.code, 200)
+  assert.equal(r.body.perfil, 'nb')
+  assert.equal(r.body.campos.transportadora, 'J&T Express')
+  assert.equal((await db.query('SELECT perfil FROM fotos WHERE id=$1', [id])).rows[0].perfil, 'nb')
+  assert.deepEqual(
+    (await db.query('SELECT perfil_origem,perfil_corrigido,transportadora,origem FROM correcoes_perfil WHERE foto_id=$1', [id])).rows,
+    [{ perfil_origem: 'divine', perfil_corrigido: 'nb', transportadora: 'J&T Express', origem: 'muza' }]
+  )
 })
