@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Camera, Upload, Check, PenLine, X } from 'lucide-react'
-import { api, arquivo } from '../lib/cliente'
+import { acompanhar, api, arquivo } from '../lib/cliente'
 import { transportadoras } from '../lib/campos'
 
 export function Seletor({ receber, desativado }) {
@@ -67,6 +67,32 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
   const [erro, avisar] = useState(item?.motivo || '')
   const [ocupado, aguardar] = useState('')
   const [sucesso, confirmar] = useState('')
+  const [aguardando, acompanharFoto] = useState(null)
+  function preencher(r) {
+    definir((prev) => ({
+      ...prev,
+      ...Object.fromEntries(Object.entries(r.campos || {}).map(([k, v]) => [k, prev[k] || v]))
+    }))
+    if (r.ignorada || !r.campos || Object.values(r.campos).includes(null))
+      avisar(r.motivo || 'Confira a foto nos registros do dia.')
+  }
+  useEffect(() => {
+    if (!aguardando) return
+    let ativo = true
+    acompanhar(aguardando, api, () => ativo)
+      .then((r) => {
+        if (ativo) preencher(r)
+      })
+      .catch((e) => {
+        if (ativo) avisar(e.message)
+      })
+      .finally(() => {
+        if (ativo) acompanharFoto(null)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [aguardando])
   function esperar(msg) {
     aguardar(msg)
     bloquear(!!msg)
@@ -78,21 +104,21 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
     let pendente = !!rascunho
     avisar('')
     confirmar('')
+    acompanharFoto(null)
     esperar('Salvando foto…')
     try {
       const nova = file ? { id: crypto.randomUUID(), perfil, foto: await arquivo(file) } : rascunho
       guardar(nova)
       pendente = true
-      await api('fotos', nova)
+      const salva = await api('fotos', { ...nova, individual: true })
       pendente = false
       vincular(nova.id)
       guardar(null)
       revisar(true)
+      if (salva.muza) return acompanharFoto(nova.id)
       esperar('Foto salva. Lendo etiqueta…')
       const r = await api('ler', { id: nova.id })
-      if (r.ignorada) throw Error('Foto já processada. Confira nos registros do dia.')
-      definir((prev) => Object.fromEntries(Object.entries(r.campos || {}).map(([k, v]) => [k, prev[k] || v])))
-      if (Object.values(r.campos || {}).includes(null)) avisar(r.motivo)
+      preencher(r)
     } catch (e) {
       avisar(e.message)
     } finally {
@@ -101,6 +127,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
     }
   }
   function limpar() {
+    acompanharFoto(null)
     definir({})
     vincular(null)
     avisar('')
@@ -142,6 +169,9 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
               )}
             </p>
           )}
+          {aguardando && (
+            <p role="status">Foto salva. Leitura em andamento. Você já pode conferir os campos.</p>
+          )}
           {ocupado && <p role="status">{ocupado}</p>}
           {rascunho && (
             <>
@@ -157,7 +187,7 @@ export default function Conferir({ item, bloquear, voltar, perfil }) {
               <p>
                 {id
                   ? 'Outra foto completa apenas os campos vazios. A anterior continua no dia.'
-                  : 'Enquadre a etiqueta inteira. A foto será salva e enviada à Groq.'}
+                  : 'Enquadre a etiqueta inteira. A foto será salva antes da leitura.'}
               </p>
               <Seletor receber={enviar} />
               {!revisao && (

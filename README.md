@@ -1,6 +1,6 @@
 # Registro de envios
 
-Aplicativo mobile-first em Next.js com APIs Node.js, Neon PostgreSQL e visão da Groq. Use Node.js 24 e npm.
+Aplicativo mobile-first em Next.js com APIs Node.js, Neon PostgreSQL e leitura de etiquetas pela Muza e pela Groq. Use Node.js 24 e npm.
 
 ## Configuração
 
@@ -15,6 +15,8 @@ Preencha `.env.local` com valores próprios. Use a saída aleatória do último 
 | Variável no servidor | Finalidade |
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL do Neon. Prefira o endpoint pooled com TLS verificado. |
+| `MUZA_API_TOKEN` | Segredo exclusivo da Muza. Ausente ou vazio desativa a API da Muza e mantém a Groq como leitora direta. |
+| `MUZA_JANELA_SEGUNDOS` | Janela opcional de prioridade da Muza. Padrão de 10 segundos. |
 | `GROQ_API_KEY` | Acesso a `qwen/qwen3.8-27b` no endpoint OpenAI da Groq. Sem chave, a foto fica salva e a conferência manual continua disponível. |
 | `GROQ_API_KEY_2`, `GROQ_API_KEY_3`, `GROQ_API_KEY_4`, `GROQ_API_KEY_5`, `GROQ_API_KEY_6` | Chaves adicionais opcionais da Groq, usadas em ordem numérica. |
 | `LOGIN_ADMIN` | Login reservado ao administrador, diferente dos logins da equipe. |
@@ -24,6 +26,54 @@ Preencha `.env.local` com valores próprios. Use a saída aleatória do último 
 Rode `npm run dev` e abra [localhost:3000](http://localhost:3000). Use HTTPS no celular, inclusive para acessar a câmera. Para validar, rode `npm test` e `npm run build`. Use `npm start` após o build. Os testes usam PostgreSQL em memória (PGlite) e simulam a Groq.
 
 Na Vercel, use o preset Next.js, a branch `main` e as variáveis em Production, sem prefixo público. Faça novo deploy após configurá-las. A primeira conexão inicializa tabelas e índices automaticamente, preservando `envios`. O usuário do banco precisa de permissão para criar e alterar tabelas e criar índices, usar sequências, consultar, inserir, atualizar e excluir sessões. Valide com etiquetas fictícias antes de usar dados pessoais.
+
+## Fila prioritária da Muza
+
+### Ativação segura
+
+1. Mikael deve gerar 32 bytes aleatórios no gerador do cofre de segredos ou com `openssl rand -hex 32` em terminal privado, sem gravação de sessão. Use um valor exclusivo para este serviço.
+2. No projeto da Vercel, em **Settings → Environment Variables**, cadastrar `MUZA_API_TOKEN` como variável sensível de servidor em Production. Não usar prefixo público. Opcionalmente definir `MUZA_JANELA_SEGUNDOS` e fazer novo deploy.
+3. Compartilhar o mesmo item pelo cofre seguro com a identidade de serviço da Muza. A Muza deve ler o segredo do cofre em execução. Não enviar em chat, commit, URL, logs ou captura de tela. Desativar a gravação de cabeçalhos de autenticação, claims, imagens e respostas sensíveis também no cliente e nos proxies.
+4. Configurar a Muza para consultar a fila via HTTPS, por exemplo a cada 2 segundos enquanto houver trabalho. Validar com etiquetas fictícias nas duas operações. Para desativar, remover o token e publicar novamente. A Groq e a conferência manual continuam disponíveis.
+
+### Prioridade e recuperação
+
+O upload salva o JPEG antes de qualquer leitura. Com o token ativo, fotos novas entram na fila da Muza por 10 segundos por padrão. A janela aceita inteiros de 1 a 30 segundos. O banco define o prazo e a ordem, começando pela captura mais antiga. O histórico anterior à ativação permanece disponível para reanálise manual.
+
+Uma reserva dura 30 segundos. Se expirar, a foto volta à fila por mais 3 segundos para uma segunda reserva. Sem nova reserva ou no vencimento da segunda, a Groq assume. Uma devolução explícita libera a Groq imediatamente. Uma leitura parcial vai para revisão sem tentativa automática de preencher campos incertos. No lote, uma leitura completa cria ou vincula o envio. Em **Processar um**, os campos aguardam confirmação humana. A confirmação manual invalida a reserva.
+
+O servidor usa `waitUntil` da Vercel para disparar a reserva da Groq após o prazo, inclusive se a tela fechar. O acompanhamento pelo navegador também pode dispará-la após o prazo. Um UPDATE condicional evita leitura em duplicidade. Os prazos ficam no PostgreSQL. Se a execução for interrompida e o navegador também fechar, use **Reanalisar fotos do dia** para retomar pendências. Os temporizadores dependem da duração permitida pela hospedagem. As rotas de upload e da Muza solicitam 90 segundos de execução.
+
+### Contrato da API de serviço
+
+Enviar `Authorization: Bearer <token do cofre>` em todas as chamadas, sem cookie de usuário. Para operações sobre uma reserva, enviar também `X-Muza-Claim: <claim recebido>`. Usar JSON nos POSTs. O servidor guarda somente o hash do claim e nunca o inclui na listagem. Sem token configurado a API responde 404. Falha de autenticação retorna 401 e reserva inválida, vencida ou já consumida retorna 409.
+
+| Método e caminho | Entrada e resposta |
+| --- | --- |
+| `GET /api/muza/pendentes` | Até 100 fotos disponíveis, somente `id`, `perfil` (`nb` para NB J&T ou `divine` para Divine Pro), `criado_em`, `status`, `tentativas` e `origem`. |
+| `POST /api/muza/claim` | Enviar `{}`. Retorna `foto` com metadados e `claim_ate`, junto de `claim` no nível superior. Sem trabalho retorna `{"foto":null}`. A reserva é atômica, mesmo com vários consumidores. |
+| `GET /api/muza/imagem?id=<uuid>` | Exige claim. Devolve somente o JPEG reservado, com `Cache-Control: private, no-store`. |
+| `POST /api/muza/leitura` | Exige claim. Enviar `id`, `campos` e, opcionalmente, `incertos`. Retorna `status` igual a `registrado` ou `revisao`. Consome o claim. |
+| `POST /api/muza/devolver` | Exige claim. Enviar somente `id`. Registra falha, consome o claim e retorna `status` igual a `pendente`. |
+
+Exemplo fictício de leitura parcial. Enviar identificadores como texto para preservar zeros. Informar somente o nome do destinatário, sem endereço, telefone ou documento. Usar `null` quando não houver certeza. Campos listados em `incertos` são descartados mesmo se preenchidos.
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "campos": {
+    "pedido": "00123",
+    "nf": null,
+    "cliente": "Pessoa Fictícia",
+    "volume": "1/2",
+    "transportadora": "J&T Express",
+    "codigo_rastreio": "FICTICIO123"
+  },
+  "incertos": ["nf"]
+}
+```
+
+A auditoria usa `origem` (muza, groq ou manual) e `concluida_em` em fotos e envios. A foto mantém o contador de tentativas, o início da última leitura e os horários da última reivindicação e falha da Muza. Um envio completo já existente preserva sua autoria e origem ao receber outra foto.
 
 ## Rotação de chaves da Groq
 
@@ -50,7 +100,7 @@ A sessão usa token aleatório de 256 bits, com HMAC no banco, validade de 12 ho
 - **Flash no lote** alterna entre desligado, automático (só no escuro) e lanterna contínua. O botão só aparece em câmeras compatíveis e pode ficar indisponível no iPhone com Safari.
 - **Registros do dia** usa o dia de chegada da foto ao banco em America/Fortaleza. Envios sem foto usam a data de registro. Toque para consultar, ampliar ou resolver pendências. A tabela mostra uma linha por foto com o login de quem fotografou. Amarelo indica pendência, verde indica conclusão e salmão indica revisão. A fila atualiza a tabela no lote e a consulta diária é renovada a cada quatro segundos.
 - **Reanalisar fotos do dia** tenta apenas fotos sem registro ou com registro incompleto. Isso inclui fotos aguardando conferência individual. O modo automático exige os seis campos para criar um envio. Campos incertos ficam nulos. Um rastreio já cadastrado na mesma operação vincula a foto ao envio correspondente e preserva os valores preenchidos. O rastreio continua único no banco. Conflitos entre operações não vinculam fotos nem compartilham dados. Sem foto, repetir rastreio retorna conflito. O relatório conta fotos, inclusive as vinculadas a envios existentes.
-- O navegador mantém filas separadas de upload e leitura, uma leitura por vez por fila. Uma leitura interrompida no servidor pode ser retomada após dois minutos.
+- O navegador mantém filas separadas de upload e leitura. Com a Muza ativa, cada foto é acompanhada independentemente. Uma leitura interrompida no servidor pode ser retomada após dois minutos.
 
 ## Exclusão de registros
 
@@ -60,7 +110,7 @@ Na tabela do lote ou do dia, use **Excluir** na linha ou marque várias linhas e
 
 ## Privacidade e limites
 
-As fotos contêm dados pessoais. A rota `/api/fotos` exige sessão, responde com `private, no-store` e não oferece URL pública. A leitura envia a imagem inteira à Groq. O prompt pede apenas pedido, NF, nome do destinatário, volume, transportadora e rastreio, mas a IA pode errar. Cubra dados desnecessários, confira as políticas do provedor e defina uma política de retenção e descarte para fotos, registros e backups. Não há exclusão automática de fotos. Restrinja contas à equipe autorizada e considere limitar tentativas de login na infraestrutura.
+As fotos contêm dados pessoais. A rota `/api/fotos` exige sessão, responde com `private, no-store` e não oferece URL pública. A Muza pode baixar a imagem inteira durante a reserva. Quando a Groq faz a leitura, ela também recebe a imagem inteira. O prompt pede apenas pedido, NF, nome do destinatário, volume, transportadora e rastreio, mas a IA pode errar. Cubra dados desnecessários, confira as políticas do provedor e defina uma política de retenção e descarte para fotos, registros e backups. Não há exclusão automática de fotos. Restrinja contas à equipe autorizada e considere limitar tentativas de login na infraestrutura.
 
 O navegador reduz o lado maior para até 1.600 px e gera JPEG com qualidade inicial 0,8. Cada imagem ocupa espaço em `bytea` no Postgres, além de índices, WAL e backups. Por exemplo, 10 mil fotos de 300 KB somam cerca de 3 GB apenas de imagens. Monitore o plano Neon e considere object storage privado com acesso autenticado se o volume crescer.
 

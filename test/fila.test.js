@@ -59,3 +59,27 @@ test('sem acesso à Groq, a fila mantém os próximos uploads e pausa somente as
   assert.deepEqual(chamadas, ['fotos', 'ler', 'fotos'])
   assert.deepEqual(Object.values(estados), ['pendente', 'pendente'])
 })
+
+test('reservas da Muza não bloqueiam o próximo upload ou a leitura de outra foto', async () => {
+  const espera = Promise.withResolvers()
+  const chamadas = []
+  const estados = {}
+  const f = fila(async (rota, { id, acompanhar }) => {
+    chamadas.push(rota + id)
+    if (rota === 'fotos') return { muza: true }
+    assert.equal(acompanhar, true)
+    if (id === 1) await espera.promise
+    return { status: 'registrado' }
+  })
+  for (const id of [1, 2])
+    await f.enviar(id, 'jpeg', (patch) => {
+      estados[id] = patch.status
+    })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(chamadas, ['fotos1', 'ler1', 'fotos2', 'ler2'])
+  assert.equal(estados[1], 'pendente')
+  assert.equal(estados[2], 'registrado')
+  espera.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(estados[1], 'registrado')
+})

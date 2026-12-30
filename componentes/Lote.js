@@ -11,6 +11,7 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
   const [flash, definirFlash] = useState('Desligado')
   const [ajustando, ajustar] = useState(false)
   const [filaLote] = useState(() => fila(undefined, perfil))
+  useEffect(() => () => filaLote.parar(), [filaLote])
   const [itens, listar] = useState([])
   const [fim, encerrar] = useState(false)
   const [fallback, alternar] = useState(false)
@@ -85,7 +86,12 @@ export default function Lote({ bloquear, registros, perfil, login, podeExcluir }
                 ...patch,
                 id: i.id,
                 ...(patch.salva ? { foto: null } : {}),
-                final: !!(patch.analisada || patch.motivo || patch.status === 'registrado')
+                final: !!(
+                  patch.emSegundoPlano ||
+                  patch.analisada ||
+                  patch.motivo ||
+                  patch.status === 'registrado'
+                )
               }
             : i
         )

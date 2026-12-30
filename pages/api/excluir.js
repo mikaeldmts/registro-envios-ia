@@ -1,23 +1,7 @@
+import { transacao } from '../../lib/banco.js'
 import { rota } from '../../lib/auth.js'
 import { escopo } from '../../lib/campos.js'
 import { uuid } from '../../lib/fotos.js'
-
-async function transacao(db, executar) {
-  // PGlite expõe transaction diretamente. No pool pg, reserve uma única conexão.
-  if (db.transaction) return db.transaction(executar)
-  const cliente = await db.connect()
-  try {
-    await cliente.query('BEGIN')
-    const resultado = await executar(cliente)
-    await cliente.query('COMMIT')
-    return resultado
-  } catch (erro) {
-    await cliente.query('ROLLBACK')
-    throw erro
-  } finally {
-    cliente.release()
-  }
-}
 
 const idEnvio = (id) =>
   typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n

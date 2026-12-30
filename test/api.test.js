@@ -1,3 +1,4 @@
+import muza from '../pages/api/muza/[acao].js'
 import excluir from '../pages/api/excluir.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,13 +39,14 @@ async function iniciar(t) {
     await db.close()
   })
   configurarChaves()
+  delete process.env.MUZA_API_TOKEN
   Object.assign(process.env, {
     LOGIN_ADMIN: chefe.login,
     SENHA_ADMIN: chefe.senha,
     SESSION_SECRET: 'x'.repeat(40),
     GROQ_API_KEY: 'teste'
   })
-  async function api(rota, sessao, body, query) {
+  async function api(rota, sessao, body, query, headers) {
     const resp = { code: 200, headers: {} }
     const res = {
       setHeader(k, v) {
@@ -64,7 +66,7 @@ async function iniciar(t) {
     await rota(
       {
         method: body ? 'POST' : 'GET',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...headers },
         cookies: { sessao },
         body,
         query
@@ -571,4 +573,162 @@ test('cota e autenticação alternam chaves, acesso esgotado fica pendente e ima
   assert.equal(resposta.body.status, 'pendente')
   assert.equal((await groq(foto)).status, 502)
   assert.deepEqual(indices, [1, 2, 3, 1, 2, 3, 1])
+})
+
+async function filaMuza(t) {
+  const contexto = await iniciar(t)
+  const { api, admin } = contexto
+  const token = crypto.randomUUID()
+  process.env.MUZA_API_TOKEN = token
+  process.env.MUZA_JANELA_SEGUNDOS = '30'
+  const chamar = (acao, body, claim, id) =>
+    api(muza, null, body, { acao, id }, { authorization: 'Bearer ' + token, 'x-muza-claim': claim })
+  async function salvar(perfil = 'nb', individual = false) {
+    const id = crypto.randomUUID()
+    const r = await api(fotos, admin, { id, foto, perfil, individual })
+    assert.equal(r.code, 201)
+    assert.equal(r.body.muza, true)
+    return id
+  }
+  const pegar = async () => {
+    const r = await chamar('claim', {})
+    assert.equal(r.code, 200)
+    return r.body
+  }
+  const enviar = (id, claim, campos = dados) => chamar('leitura', { id, campos }, claim)
+  return { ...contexto, chamar, salvar, pegar, enviar }
+}
+
+test('Muza exige token próprio, mesmo com login admin, e fica desativada sem configuração', async (t) => {
+  const { api, admin, chamar } = await filaMuza(t)
+  for (const acao of ['pendentes', 'claim', 'imagem', 'leitura', 'devolver']) {
+    assert.equal((await api(muza, admin, null, { acao })).code, 401)
+    assert.equal((await api(muza, null, null, { acao }, { authorization: 'Bearer errado' })).code, 401)
+  }
+  delete process.env.MUZA_API_TOKEN
+  assert.equal((await chamar('pendentes')).code, 404)
+  const id = crypto.randomUUID()
+  assert.equal((await api(fotos, admin, { id, foto })).body.muza, false)
+  t.mock.method(globalThis, 'fetch', async () => sucesso())
+  assert.equal((await api(ler, admin, { id, automatico: true })).body.status, 'registrado')
+})
+
+test('Muza lista metadados mínimos, claim exclusivo, download restrito e nova reserva após expiração', async (t) => {
+  const { db, salvar, chamar, pegar, enviar } = await filaMuza(t)
+  const id = await salvar('divine')
+  await db.query('UPDATE fotos SET campos=$1 WHERE id=$2', [JSON.stringify(dados), id])
+  const lista = await chamar('pendentes')
+  assert.equal(lista.code, 200)
+  assert.deepEqual(Object.keys(lista.body[0]).sort(), [
+    'criado_em',
+    'id',
+    'origem',
+    'perfil',
+    'status',
+    'tentativas'
+  ])
+  assert.equal(lista.body[0].perfil, 'divine')
+  const dupla = await Promise.all([pegar(), pegar()])
+  assert.equal(dupla.filter((r) => r.foto).length, 1)
+  const { claim } = dupla.find((r) => r.foto)
+  assert.deepEqual((await chamar('pendentes')).body, [])
+  const imagem = (alvo, valor) => chamar('imagem', null, valor, alvo)
+  assert.equal((await imagem(id, '0'.repeat(64))).code, 409)
+  const outra = await salvar()
+  assert.equal((await imagem(outra, claim)).code, 409)
+  const download = await imagem(id, claim)
+  assert.equal(download.headers['Cache-Control'], 'private, no-store')
+  assert.equal(download.body.toString('base64'), '/9j/AA==')
+  const registro = (await db.query('SELECT claim_hash FROM fotos WHERE id=$1', [id])).rows[0]
+  assert.ok(registro.claim_hash !== claim)
+  await db.query("UPDATE fotos SET claim_ate=now()-interval '1 second' WHERE id=$1", [id])
+  assert.equal((await imagem(id, claim)).code, 409)
+  assert.equal((await enviar(id, claim)).code, 409)
+  const nova = await pegar()
+  assert.equal(nova.foto.id, id)
+  assert.equal(nova.foto.tentativas, 2)
+  assert.ok(nova.claim !== claim)
+  assert.equal((await enviar(id, claim)).code, 409)
+  assert.equal((await imagem(id, nova.claim)).code, 200)
+})
+
+test('Muza conclui com auditoria, preserva duplicidade, rejeita replay e separa as operações', async (t) => {
+  const { db, salvar, pegar, enviar, api, admin, chamar } = await filaMuza(t)
+  for (const perfil of ['nb', 'nb', 'divine']) {
+    const id = await salvar(perfil)
+    const { claim } = await pegar()
+    assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
+    const r = await enviar(id, claim)
+    assert.equal(r.code, 200)
+    assert.equal(r.body.status, perfil === 'nb' ? 'registrado' : 'revisao')
+    assert.equal((await enviar(id, claim)).code, 409)
+    assert.equal((await chamar('devolver', { id }, claim)).code, 409)
+    const linha = (await db.query('SELECT * FROM fotos WHERE id=$1', [id])).rows[0]
+    assert.equal(linha.origem, 'muza')
+    assert.ok(linha.muza_reivindicada_em && linha.concluida_em && !linha.claim_hash)
+    assert.equal(!!linha.envio_id, perfil === 'nb')
+    assert.equal(linha.tentativas, 1)
+  }
+  const registros = (await api(envios, admin)).body
+  assert.equal(registros.length, 1)
+  assert.equal(registros[0].origem, 'muza')
+  assert.equal(registros[0].colaborador, chefe.login)
+})
+
+test('Muza envia leitura incerta ou individual para revisão e preserva correção manual', async (t) => {
+  const { salvar, pegar, enviar, api, admin, chamar, db } = await filaMuza(t)
+  const id = await salvar()
+  const { claim } = await pegar()
+  const r = await chamar(
+    'leitura',
+    { id, campos: { ...dados, pedido: '12?', cliente: 'Nome Exemplo, Rua Fictícia 5' }, incertos: ['nf'] },
+    claim
+  )
+  assert.equal(r.body.status, 'revisao')
+  const consulta = await api(ler, admin, { id, acompanhar: true })
+  assert.equal(consulta.body.campos.pedido, null)
+  assert.equal(consulta.body.campos.nf, null)
+  assert.equal(consulta.body.campos.cliente, 'Nome Exemplo')
+  assert.deepEqual((await chamar('pendentes')).body, [])
+  assert.equal((await api(envios, admin, { id, ...dados })).code, 201)
+  assert.equal((await api(envios, admin)).body[0].origem, 'manual')
+  const individual = await salvar('nb', true)
+  assert.equal((await enviar(individual, (await pegar()).claim)).body.status, 'revisao')
+  assert.equal(
+    (await db.query('SELECT envio_id FROM fotos WHERE id=$1', [individual])).rows[0].envio_id,
+    null
+  )
+})
+
+test('Muza devolve a foto e a Groq assume uma única vez, com rotação de chaves', async (t) => {
+  const { salvar, pegar, enviar, api, admin, chamar, db } = await filaMuza(t)
+  configurarChaves(...ficticias)
+  const indices = simularGroq(t, (i) => (i === 1 ? new Response(null, { status: 429 }) : sucesso()))
+  const id = await salvar()
+  const { claim } = await pegar()
+  assert.equal((await chamar('devolver', { id }, claim)).code, 200)
+  assert.equal((await enviar(id, claim)).code, 409)
+  await Promise.all([1, 2].map(() => api(ler, admin, { id, acompanhar: true })))
+  const linha = (await db.query('SELECT * FROM fotos WHERE id=$1', [id])).rows[0]
+  assert.equal(linha.origem, 'groq')
+  assert.equal(linha.tentativas, 2)
+  assert.ok(linha.muza_falhou_em)
+  assert.deepEqual(indices, [1, 2])
+  assert.equal((await api(envios, admin)).body[0].origem, 'groq')
+})
+
+test('Muza sem claim dispara Groq no servidor depois da janela, sem navegador', async (t) => {
+  const { salvar, api, admin, pegar } = await filaMuza(t)
+  process.env.MUZA_JANELA_SEGUNDOS = '1'
+  const indices = simularGroq(t, sucesso)
+  const id = await salvar()
+  assert.equal((await api(ler, admin, { id, automatico: true })).code, 202)
+  assert.deepEqual(indices, [])
+  for (let i = 0; i < 40; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    if ((await api(envios, admin)).body.length) break
+  }
+  assert.deepEqual(indices, [0])
+  assert.equal((await api(envios, admin)).body[0].origem, 'groq')
+  assert.equal((await pegar()).foto, null)
 })

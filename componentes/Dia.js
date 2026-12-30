@@ -14,7 +14,7 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
   const [erro, avisar] = useState('')
   const [resumo, relatar] = useState('')
   const [ocupado, aguardar] = useState(false)
-  const candidatos = lista.filter(elegivel)
+  const candidatos = lista.filter((i) => !i.aguardando_muza && elegivel(i))
   async function carregar() {
     const atual = ++versao.current
     try {
