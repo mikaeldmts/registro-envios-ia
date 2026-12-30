@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { banco, prepararTabela, transacao } from '../../../lib/banco.js'
 import { camposLidos, uuid } from '../../../lib/fotos.js'
-import { ativa, autorizar, resumo } from '../../../lib/prioridade.js'
+import { ativa, autorizar, prazosClaim, resumo } from '../../../lib/prioridade.js'
 import { agendarReserva, concluir } from '../../../lib/leitura.js'
 
-export const config = { maxDuration: 90, api: { bodyParser: { sizeLimit: '16kb' } } }
+export const config = { maxDuration: 300, api: { bodyParser: { sizeLimit: '16kb' } } }
 const metodos = new Map([
   ['pendentes', 'GET'],
   ['claim', 'POST'],
@@ -16,10 +16,9 @@ const metadados = 'f.id,f.perfil,f.criado_em,f.status,f.tentativas,f.origem'
 const disponivel = `f.status='pendente' AND f.envio_id IS NULL AND NOT f.revisao
   AND f.muza_ate>now() AND (f.claim_ate IS NULL OR f.claim_ate<=now())`
 const reservado = `id=$1 AND claim_hash=$2 AND claim_ate>clock_timestamp() AND status='pendente'`
-const lease = 30
-const tolerancia = 3
 
 async function reivindicar(db, res) {
+  const { lease, tolerancia } = prazosClaim()
   const claim = randomBytes(32).toString('hex')
   const { rows } = await db.query(
     `WITH proxima AS (

@@ -3,7 +3,7 @@ import { rota } from '../../lib/auth.js'
 import { uuid } from '../../lib/fotos.js'
 import { janela } from '../../lib/prioridade.js'
 import { agendarReserva } from '../../lib/leitura.js'
-export const config = { maxDuration: 90, api: { bodyParser: { sizeLimit: '4mb' } } }
+export const config = { maxDuration: 300, api: { bodyParser: { sizeLimit: '4mb' } } }
 
 export default rota(async (req, res, db, user) => {
   if (req.method === 'GET') {

@@ -584,7 +584,9 @@ async function filaMuza(t) {
   const { api, admin } = contexto
   const token = crypto.randomUUID()
   process.env.MUZA_API_TOKEN = token
-  process.env.MUZA_JANELA_SEGUNDOS = '30'
+  delete process.env.MUZA_JANELA_SEGUNDOS
+  delete process.env.MUZA_CLAIM_SEGUNDOS
+  delete process.env.MUZA_REIVINDICACAO_SEGUNDOS
   const chamar = (acao, body, claim, id) =>
     api(muza, null, body, { acao, id }, { authorization: 'Bearer ' + token, 'x-muza-claim': claim })
   async function salvar(perfil = 'nb', individual = false) {
@@ -898,4 +900,59 @@ test('classificação manual conserva os anexos de um envio incompleto compartil
   await api(fotos, admin, { id, foto })
   assert.equal((await api(envios, admin, { id, ...dados, transportadora: '' })).body.status, 'revisao')
   assert.equal((await db.query('SELECT perfil FROM fotos WHERE id=$1', [id])).rows[0].perfil, 'nb')
+})
+
+test('Muza grava os prazos padrão, personalizados e inválidos e só permite uma nova reserva', async (t) => {
+  const { db, salvar, pegar, chamar, api, admin } = await filaMuza(t)
+  for (const [config, prazos] of [
+    [null, [120, 180, 3]],
+    [
+      ['150', '200', '12'],
+      [150, 200, 12]
+    ],
+    [
+      ['0', '1.5', '31'],
+      [120, 180, 3]
+    ],
+    [
+      ['241', '211', ''],
+      [120, 180, 3]
+    ]
+  ]) {
+    if (config) {
+      process.env.MUZA_JANELA_SEGUNDOS = config[0]
+      process.env.MUZA_CLAIM_SEGUNDOS = config[1]
+      process.env.MUZA_REIVINDICACAO_SEGUNDOS = config[2]
+    }
+    const [janela, lease, tolerancia] = prazos
+    const id = await salvar()
+    const tempos = async () =>
+      (
+        await db.query(
+          `SELECT extract(epoch FROM muza_ate-criado_em)::int AS janela,
+       extract(epoch FROM claim_ate-muza_reivindicada_em)::int AS lease,
+       extract(epoch FROM muza_ate-claim_ate)::int AS tolerancia
+       FROM fotos WHERE id=$1`,
+          [id]
+        )
+      ).rows[0]
+    assert.equal((await tempos()).janela, janela)
+    const primeira = await pegar()
+    assert.equal(primeira.foto.id, id)
+    assert.equal((await tempos()).lease, lease)
+    assert.equal((await tempos()).tolerancia, tolerancia)
+    await db.query(
+      `UPDATE fotos SET claim_ate=now()-interval '1 second',
+      muza_ate=now()+interval '1 second' WHERE id=$1`,
+      [id]
+    )
+    assert.equal((await api(ler, admin, { id, acompanhar: true })).code, 202)
+    assert.equal((await chamar('imagem', null, primeira.claim, id)).code, 409)
+    const segunda = await pegar()
+    assert.equal(segunda.foto.id, id)
+    assert.equal((await tempos()).lease, lease)
+    assert.equal((await tempos()).tolerancia, 0)
+    await db.query('UPDATE fotos SET claim_ate=now(),muza_ate=now() WHERE id=$1', [id])
+    assert.equal((await pegar()).foto, null)
+  }
 })

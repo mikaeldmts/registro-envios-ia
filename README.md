@@ -16,7 +16,9 @@ Preencha `.env.local` com valores próprios. Use a saída aleatória do último 
 | --- | --- |
 | `DATABASE_URL` | URL PostgreSQL do Neon. Prefira o endpoint pooled com TLS verificado. |
 | `MUZA_API_TOKEN` | Segredo exclusivo da Muza. Ausente ou vazio desativa a API da Muza e mantém a Groq como leitora direta. |
-| `MUZA_JANELA_SEGUNDOS` | Janela opcional de prioridade da Muza. Padrão de 10 segundos. |
+| `MUZA_JANELA_SEGUNDOS` | Prioridade antes do primeiro claim. Padrão de **120 segundos** (1 a 240). |
+| `MUZA_CLAIM_SEGUNDOS` | Prazo para baixar, ler e enviar a leitura a partir de cada claim. Padrão de **180 segundos** (1 a 210). |
+| `MUZA_REIVINDICACAO_SEGUNDOS` | Tempo para reivindicar de novo após a primeira expiração. Padrão de **3 segundos** (1 a 30). |
 | `GROQ_API_KEY` | Acesso a `qwen/qwen3.8-27b` no endpoint OpenAI da Groq. Sem chave, a foto fica salva e a conferência manual continua disponível. |
 | `GROQ_API_KEY_2`, `GROQ_API_KEY_3`, `GROQ_API_KEY_4`, `GROQ_API_KEY_5`, `GROQ_API_KEY_6` | Chaves adicionais opcionais da Groq, usadas em ordem numérica. |
 | `LOGIN_ADMIN` | Login reservado ao administrador, diferente dos logins da equipe. |
@@ -32,17 +34,17 @@ Na Vercel, use o preset Next.js, a branch `main` e as variáveis em Production, 
 ### Ativação segura
 
 1. Mikael deve gerar 32 bytes aleatórios no gerador do cofre de segredos ou com `openssl rand -hex 32` em terminal privado, sem gravação de sessão. Use um valor exclusivo para este serviço.
-2. No projeto da Vercel, em **Settings → Environment Variables**, cadastrar `MUZA_API_TOKEN` como variável sensível de servidor em Production. Não usar prefixo público. Opcionalmente definir `MUZA_JANELA_SEGUNDOS` e fazer novo deploy.
+2. No projeto da Vercel, em **Settings → Environment Variables**, cadastrar `MUZA_API_TOKEN` como variável sensível de servidor em Production. Não usar prefixo público. Os três tempos são opcionais e aceitam segundos inteiros. Valores ausentes, vazios ou fora da faixa usam o padrão de cada variável. Se `MUZA_JANELA_SEGUNDOS` já estiver definida como `10`, remova a variável ou altere para `120` para usar o novo prazo. Faça novo deploy após alterar a configuração.
 3. Compartilhar o mesmo item pelo cofre seguro com a identidade de serviço da Muza. A Muza deve ler o segredo do cofre em execução. Não enviar em chat, commit, URL, logs ou captura de tela. Desativar a gravação de cabeçalhos de autenticação, claims, imagens e respostas sensíveis também no cliente e nos proxies.
 4. Configurar a Muza para consultar a fila via HTTPS, por exemplo a cada 2 segundos enquanto houver trabalho. Validar com etiquetas fictícias nas duas operações. Para desativar, remover o token e publicar novamente. A Groq e a conferência manual continuam disponíveis.
 
 ### Prioridade e recuperação
 
-O upload salva o JPEG antes de qualquer leitura. Com o token ativo, fotos novas entram na fila da Muza por 10 segundos por padrão. A janela aceita inteiros de 1 a 30 segundos. O banco define o prazo e a ordem, começando pela captura mais antiga. O histórico anterior à ativação permanece disponível para reanálise manual.
+O upload salva o JPEG antes de qualquer leitura. Com o token ativo, fotos novas entram na fila da Muza por 120 segundos por padrão. O banco define o prazo e a ordem, começando pela captura mais antiga. O histórico anterior à ativação permanece disponível para reanálise manual.
 
-Uma reserva dura 30 segundos. Se expirar, a foto volta à fila por mais 3 segundos para uma segunda reserva. Sem nova reserva ou no vencimento da segunda, a Groq assume. Uma devolução explícita libera a Groq imediatamente. Uma leitura parcial vai para revisão sem tentativa automática de preencher campos incertos. No lote, uma leitura completa cria ou vincula o envio. Em **Processar um**, os campos aguardam confirmação humana. A confirmação manual invalida a reserva.
+Cada reserva dura 180 segundos por padrão, contados a partir da reivindicação mesmo que a janela inicial termine antes. Se expirar, a foto volta à fila por mais 3 segundos para uma segunda reserva. Sem nova reserva ou no vencimento da segunda, a Groq assume. Uma devolução explícita libera a Groq imediatamente. Uma leitura parcial vai para revisão sem tentativa automática de preencher campos incertos. No lote, uma leitura completa cria ou vincula o envio. Em **Processar um**, os campos aguardam confirmação humana. A confirmação manual invalida a reserva.
 
-O servidor usa `waitUntil` da Vercel para disparar a reserva da Groq após o prazo, inclusive se a tela fechar. O acompanhamento pelo navegador também pode dispará-la após o prazo. Um UPDATE condicional evita leitura em duplicidade. Os prazos ficam no PostgreSQL. Se a execução for interrompida e o navegador também fechar, use **Reanalisar fotos do dia** para retomar pendências. Os temporizadores dependem da duração permitida pela hospedagem. As rotas de upload e da Muza solicitam 90 segundos de execução.
+O servidor usa `waitUntil` da Vercel para disparar a reserva da Groq após o prazo, inclusive se a tela fechar. O acompanhamento pelo navegador também pode dispará-la após o prazo. Um UPDATE condicional evita leitura em duplicidade. Os prazos ficam no PostgreSQL. Se a execução for interrompida e o navegador também fechar, use **Reanalisar fotos do dia** para retomar pendências. Os temporizadores dependem da duração permitida pela hospedagem. As rotas de upload e da Muza solicitam 300 segundos de execução na Vercel. Cada etapa tem seu próprio temporizador, com até 240 segundos de espera e 60 segundos de margem para a leitura e o banco. O navegador acompanha a foto enquanto a tela estiver aberta e o servidor indicar espera, sem bloquear novas capturas.
 
 ### Contrato da API de serviço
 

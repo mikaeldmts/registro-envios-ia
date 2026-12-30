@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hoje, fila, elegivel } from '../lib/cliente.js'
+import { hoje, fila, elegivel, acompanhar } from '../lib/cliente.js'
 
 test('meia-noite em Fortaleza', () => {
   assert.equal(hoje(new Date('2026-12-29T02:59:59Z')), '2026-12-28')
@@ -82,4 +82,19 @@ test('reservas da Muza não bloqueiam o próximo upload ou a leitura de outra fo
   espera.resolve()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(estados[1], 'registrado')
+})
+
+test('acompanhamento permanece ativo após a janela inicial e duas reservas longas', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  let consultas = 0
+  const resultado = acompanhar('foto', async () => {
+    consultas++
+    return consultas < 4 ? { aguardando: true } : { status: 'registrado' }
+  })
+  for (const segundos of [120, 183, 180]) {
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(segundos * 1000)
+  }
+  assert.equal((await resultado).status, 'registrado')
+  assert.equal(consultas, 4)
 })
