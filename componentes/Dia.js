@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Printer, RefreshCw } from 'lucide-react'
 import { api, elegivel, fila, hoje } from '../lib/cliente'
 import { perfis } from '../lib/campos'
 import Conferir from './Conferir'
@@ -14,6 +14,7 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
   const [erro, avisar] = useState('')
   const [resumo, relatar] = useState('')
   const [ocupado, aguardar] = useState(false)
+  const [impressao, prepararImpressao] = useState(null)
   const candidatos = lista.filter((i) => !i.aguardando_muza && elegivel(i))
   async function carregar() {
     const atual = ++versao.current
@@ -69,6 +70,15 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
     aguardar(false)
     bloquear(false)
   }
+  function imprimir() {
+    prepararImpressao({ lista: [...lista], data, emitidoEm: new Date().toISOString() })
+    requestAnimationFrame(() => requestAnimationFrame(() => window.print()))
+  }
+  useEffect(() => {
+    const limpar = () => prepararImpressao(null)
+    window.addEventListener('afterprint', limpar)
+    return () => window.removeEventListener('afterprint', limpar)
+  }, [])
   if (item) return <Conferir item={item} voltar={() => abrir(null)} bloquear={bloquear} />
   return (
     <>
@@ -113,9 +123,14 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
             </select>
           </label>
         )}
-        <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
-          Reanalisar fotos do dia ({candidatos.length})
-        </button>
+        <div className="acoes">
+          <button className="principal" disabled={ocupado || !candidatos.length} onClick={reanalisar}>
+            Reanalisar fotos do dia ({candidatos.length})
+          </button>
+          <button disabled={ocupado || !lista.length} onClick={imprimir}>
+            <Printer size={19} /> Imprimir folha ({lista.length})
+          </button>
+        </div>
         {erro && <p role="alert">{erro}</p>}
         {resumo && <p role="status">{resumo}</p>}
         {ocupado && !resumo && <p>Carregando…</p>}
@@ -129,6 +144,8 @@ export default function Dia({ bloquear, admin, podeExcluir }) {
           relatar('')
         }}
         lista={lista}
+        impressao={impressao}
+        data={data}
         conferir={abrir}
         ocupado={ocupado}
       />

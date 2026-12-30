@@ -82,3 +82,24 @@ main:has(.dia) { max-width:1080px }
 .folha .excluir { color:#9b271a }
 .folha .acoes.selecao { position:sticky; left:0; width:fit-content; max-width:100%; padding:12px; z-index:1 }
 .folha .acoes .excluir { background:#9b271a; color:white; border:0 }
+
+.impressao { display:none }
+@media print {
+  @page { size:A4 landscape; margin:10mm }
+  body { background:white; color:#000; font-size:11px }
+  main { max-width:none; padding:0 }
+  main > *:not(.folha), .folha > *:not(.impressao) { display:none !important }
+  .folha { overflow:visible; border:0; border-radius:0 }
+  .impressao { display:block }
+  .folha-impressa { break-after:page; page-break-after:always }
+  .folha-impressa:last-child { break-after:auto; page-break-after:auto }
+  .folha-impressa header { align-items:end; border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:8px }
+  .folha-impressa h2 { font-size:17px; margin:0 0 2px }
+  .folha-impressa p { color:#000; font-size:11px }
+  .folha-impressa table { width:100%; min-width:0; border-collapse:collapse; font-size:10.5px }
+  .folha-impressa thead { display:table-header-group }
+  .folha-impressa tr { break-inside:avoid; page-break-inside:avoid }
+  .folha-impressa th { background:#eee !important; color:#000; border:1px solid #555; padding:5px; font-size:9.5px; -webkit-print-color-adjust:exact; print-color-adjust:exact }
+  .folha-impressa td { border:1px solid #777; padding:4px 5px; max-width:none; overflow-wrap:anywhere }
+  .folha-impressa td small { color:#333; font-size:9px; margin-top:1px }
+}
